@@ -23,8 +23,9 @@ import java.util.function.Consumer;
 
 /** Connection to the crew relay + everything we know about the party. All state is touched on the MC thread. */
 public final class Relay {
+    /** dim = world ID (see GangRelayClient.worldId), not the plain dimension name. */
     public record Member(String uuid, String name, Vec3 pos, float hp, float maxHp, float abs, boolean combat, String dim, long seen) {}
-    public record Ping(String uuid, String kind, Vec3 pos, long at) {}
+    public record Ping(String uuid, String kind, Vec3 pos, String dim, long at) {}
 
     // --- config (config/gang_relay.properties) ---
     static final Path CONFIG = Path.of("config", "gang_relay.properties");
@@ -42,6 +43,8 @@ public final class Relay {
         catch (NumberFormatException e) { return 6; }
     }
     static boolean hudHidden() { return "true".equals(cfg.getProperty("hud_hidden")); }
+    /** Pings: icon + "name · distance" (default) or icon only. */
+    static boolean pingText() { return !"false".equals(cfg.getProperty("ping_text")); }
     static float markerScale() {
         try { return Math.clamp(Float.parseFloat(cfg.getProperty("marker_scale", "0.5")), 0.2f, 2f); }
         catch (NumberFormatException e) { return 0.5f; }
@@ -302,10 +305,11 @@ public final class Relay {
                         hp, m.has("max") ? m.get("max").getAsFloat() : 20, m.has("abs") ? m.get("abs").getAsFloat() : 0, m.get("combat").getAsBoolean(), m.get("dim").getAsString(), now));
             }
             case "ping" -> {
-                var p = new Ping(uuid, m.get("kind").getAsString(), new Vec3(m.get("x").getAsDouble(), m.get("y").getAsDouble(), m.get("z").getAsDouble()), now);
+                var p = new Ping(uuid, m.get("kind").getAsString(), new Vec3(m.get("x").getAsDouble(), m.get("y").getAsDouble(), m.get("z").getAsDouble()),
+                        m.has("dim") ? m.get("dim").getAsString() : "", now);
                 pings.removeIf(old -> old.uuid().equals(p.uuid()) && old.kind().equals(p.kind())); // one of each kind per member
                 pings.add(p);
-                GangRelayClient.pingSound(p);
+                if (p.dim().equals(GangRelayClient.worldId())) GangRelayClient.pingSound(p); // silent if it's not in our world
             }
             case "chat" -> GangRelayClient.partyChat(uuid, m.get("name").getAsString(), m.get("text").getAsString());
             case "marks" -> readMarks(m);

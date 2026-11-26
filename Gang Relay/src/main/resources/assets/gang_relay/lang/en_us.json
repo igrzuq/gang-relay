@@ -1,6 +1,6 @@
 {
   "key.category.gang_relay.keys": "Gang Relay",
-  "key.gang_relay.wheel": "Ping wheel (hold, flick, release)",
+  "key.gang_relay.wheel": "Ping wheel (hold, point, release)",
   "key.gang_relay.mark": "Mark / unmark player",
   "key.gang_relay.chat_toggle": "Toggle party chat",
   "key.gang_relay.ping_enemy": "Ping: enemy",
@@ -8,5 +8,6 @@
   "key.gang_relay.ping_retreat": "Ping: retreat",
   "key.gang_relay.ping_defend": "Ping: defend",
   "key.gang_relay.hud_toggle": "Show / hide gang HUD",
-  "key.gang_relay.rally": "Set rally point (leader)"
+  "key.gang_relay.rally": "Set rally point (leader)",
+  "key.gang_relay.hud_edit": "Edit HUD layout"
 }

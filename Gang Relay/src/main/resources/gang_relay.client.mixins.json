@@ -4,7 +4,8 @@
 	"compatibilityLevel": "JAVA_25",
 	"client": [
 		"GlowMixin",
-		"GlowColorMixin"
+		"GlowColorMixin",
+		"BiomeManagerAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

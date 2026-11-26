@@ -26,12 +26,14 @@ final class Hud {
 
     static void draw(GuiGraphicsExtractor g, DeltaTracker delta) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui || !Relay.connected() || Relay.hudHidden()) return;
+        if (mc.player == null || mc.options.hideGui) return;
+        boolean editing = mc.screen instanceof HudEditor;
+        if (!editing && (!Relay.connected() || Relay.hudHidden())) { bounds.clear(); return; }
         var cam = mc.gameRenderer.getMainCamera();
         if (!cam.isInitialized()) return;
         Matrix4f m = cam.getViewRotationProjectionMatrix(new Matrix4f());
         Vec3 cp = cam.position();
-        String dim = mc.level.dimension().identifier().toString();
+        String dim = GangRelayClient.worldId(); // same server + subserver + dimension
         long now = System.currentTimeMillis();
 
         // smooth: glide displayed positions toward the latest update (updates come 3x/s)
@@ -70,32 +72,49 @@ final class Hud {
 
         // pings fade over 10s
         for (var p : Relay.pings) {
+            if (!dim.equals(p.dim())) continue;
             int alpha = (int) (255 * Math.max(0.25, 1 - (now - p.at()) / 10_000.0));
             int col = argb(KIND_COLOR.getOrDefault(p.kind(), 0xFFFFFF), alpha);
             String label = Relay.nameOf(p.uuid()) + " · " + Math.round(p.pos().distanceTo(cp)) + "m";
-            marker(g, mc, m, cp, p.pos(), ICON.getOrDefault(p.kind(), "!"), label, col, true);
+            marker(g, mc, m, cp, p.pos(), ICON.getOrDefault(p.kind(), "!"), Relay.pingText() ? label : null, col, true);
         }
 
-        sidebar(g, mc);
-        if (GangRelayClient.wheelOpen) wheel(g, mc);
-        // bottom-right, clear of the chat box (left) and hotbar (centre)
-        if (GangRelayClient.partyChatMode) {
-            String s = "[Party chat]";
-            g.text(mc.font, s, g.guiWidth() - mc.font.width(s) - 4, g.guiHeight() - 26, 0xFF55FFFF, true);
+        // editor preview: a sample ping and teammate marker at the current marker size / ping style
+        if (editing) {
+            int cx = g.guiWidth() / 2, cy = g.guiHeight() / 2 - 30;
+            scaled(g, cx - 50, cy, () -> sampleMarker(g, mc, ICON.get("enemy"), Relay.pingText() ? "Teammate · 42m" : null, argb(KIND_COLOR.get("enemy"), 0xFF)));
+            scaled(g, cx + 50, cy, () -> sampleMarker(g, mc, "▼", "Teammate 42m", argb(0x55FFFF, 0xFF)));
         }
+
+        // movable elements: drawn at their saved position/scale (see HudEditor)
+        placed(g, "sidebar", 0, 0, (gg) -> sidebar(gg, mc, editing));
+        if (!Relay.marks.isEmpty() || editing) placed(g, "targets", 0, 0.45f, (gg) -> targets(gg, mc, editing));
+        else bounds.remove("targets");
+        if (!feed.isEmpty() || editing) placed(g, "feed", 1, 0, (gg) -> feed(gg, mc, editing));
+        else bounds.remove("feed");
+        // bottom-right, clear of the chat box (left) and hotbar (centre)
+        if (GangRelayClient.partyChatMode || editing) placed(g, "chat", 1, 0.9f, (gg) -> {
+            String s = "[Party chat]";
+            gg.text(mc.font, s, 2, 2, 0xFF55FFFF, true);
+            return new int[]{mc.font.width(s) + 4, 12};
+        });
+        else bounds.remove("chat");
     }
 
-    /** Projects a world point; on-screen draws icon+label, off-screen clamps an arrow to the screen edge. */
+    static void sampleMarker(GuiGraphicsExtractor g, Minecraft mc, String icon, String label, int col) {
+        if (label == null) { g.centeredText(mc.font, icon, 0, -4, col); return; }
+        g.centeredText(mc.font, icon, 0, -10, col);
+        g.centeredText(mc.font, label, 0, 0, col);
+    }
+
+    /** Projects a world point; on-screen draws icon (+ label unless null), off-screen clamps an arrow to the screen edge. */
     static void marker(GuiGraphicsExtractor g, Minecraft mc, Matrix4f m, Vec3 cp, Vec3 at, String icon, String label, int col, boolean edge) {
         Vector4f v = m.transform(new Vector4f((float) (at.x - cp.x), (float) (at.y - cp.y), (float) (at.z - cp.z), 1f));
         int w = g.guiWidth(), h = g.guiHeight();
         boolean behind = v.w <= 0.01f;
         float nx = v.x / Math.abs(v.w), ny = v.y / Math.abs(v.w);
         if (!behind && Math.abs(nx) <= 1 && Math.abs(ny) <= 1) {
-            scaled(g, (nx + 1) / 2 * w, (1 - ny) / 2 * h, () -> {
-                g.centeredText(mc.font, icon, 0, -10, col);
-                g.centeredText(mc.font, label, 0, 0, col);
-            });
+            scaled(g, (nx + 1) / 2 * w, (1 - ny) / 2 * h, () -> sampleMarker(g, mc, icon, label, col));
             return;
         }
         if (!edge) return;
@@ -122,28 +141,104 @@ final class Hud {
     static final Identifier HEART_HALF = Identifier.withDefaultNamespace("hud/heart/half");
     static final Identifier HEART_EMPTY = Identifier.withDefaultNamespace("hud/heart/container");
 
-    static void sidebar(GuiGraphicsExtractor g, Minecraft mc) {
+    // --- movable layout ---
+    static final Map<String, int[]> bounds = new java.util.HashMap<>(); // id -> screen x, y, w, h (for the editor)
+    static final Map<String, int[]> lastSize = new java.util.HashMap<>(); // id -> unscaled w, h from last frame
+
+    static float cfgF(String k, float def) {
+        try { return Float.parseFloat(Relay.cfg.getProperty(k, String.valueOf(def))); } catch (NumberFormatException e) { return def; }
+    }
+    static float scale(String id) { return Math.clamp(cfgF("hud_" + id + "_s", 1f), 0.5f, 3f); }
+    static void setScale(String id, float s) { Relay.cfg.setProperty("hud_" + id + "_s", String.valueOf(Math.clamp(s, 0.5f, 3f))); }
+    static void setPos(String id, float fx, float fy) {
+        Relay.cfg.setProperty("hud_" + id + "_x", String.valueOf(Math.clamp(fx, 0f, 1f)));
+        Relay.cfg.setProperty("hud_" + id + "_y", String.valueOf(Math.clamp(fy, 0f, 1f)));
+    }
+
+    /** Draws an element at its saved place (fractions of the screen, clamped on-screen). draw returns its unscaled {w, h}. */
+    static void placed(GuiGraphicsExtractor g, String id, float defX, float defY, java.util.function.Function<GuiGraphicsExtractor, int[]> draw) {
+        float s = scale(id);
+        int[] size = lastSize.getOrDefault(id, new int[]{100, 20});
+        int sw = g.guiWidth(), sh = g.guiHeight();
+        float x = Math.clamp(cfgF("hud_" + id + "_x", defX) * sw, 0, Math.max(0, sw - size[0] * s));
+        float y = Math.clamp(cfgF("hud_" + id + "_y", defY) * sh, 0, Math.max(0, sh - size[1] * s));
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(s, s);
+        int[] drawn = draw.apply(g);
+        g.pose().popMatrix();
+        lastSize.put(id, drawn);
+        bounds.put(id, new int[]{(int) x, (int) y, Math.round(drawn[0] * s), Math.round(drawn[1] * s)});
+    }
+
+    /** Party list in local coords from (0,0). Returns {width, height}. */
+    static int[] sidebar(GuiGraphicsExtractor g, Minecraft mc, boolean editing) {
         int y = 4;
         var me = mc.player;
         String myId = Objects.requireNonNullElse(Relay.you, GangRelayClient.uuid(me));
         y = row(g, mc, y, myId, Objects.equals(Relay.you, Relay.leader), me.getName().getString(), me.getHealth(), me.getMaxHealth(), me.getAbsorptionAmount(),
                 GangRelayClient.lastHurt > System.currentTimeMillis() - 8000, "");
         for (var mem : Relay.members.values()) {
-            String dist = mem.pos() == null ? "" : Math.round(mem.pos().distanceTo(me.position())) + "m";
+            String dist = mem.pos() == null ? "" : !GangRelayClient.worldId().equals(mem.dim()) ? "away" : Math.round(mem.pos().distanceTo(me.position())) + "m";
             y = row(g, mc, y, mem.uuid(), mem.uuid().equals(Relay.leader), mem.name(), mem.hp(), mem.maxHp(), mem.abs(), mem.combat(), dist);
         }
-        if (Relay.marks.isEmpty()) return;
-        y += 3;
-        g.text(mc.font, "Targets", 4, y, 0xFFAAAAAA, true);
-        y += 10;
+        if (editing && Relay.members.isEmpty()) { // preview rows so there's something to place
+            y = row(g, mc, y, "00000000000000000000000000000001", false, "Teammate", 14, 20, 4, true, "42m");
+            y = row(g, mc, y, "00000000000000000000000000000002", false, "Teammate", 5, 20, 0, false, "130m");
+        }
+        return new int[]{114, y};
+    }
+
+    /** Marked enemies list. Returns {w, h}. In the editor with no marks: sample rows. */
+    static int[] targets(GuiGraphicsExtractor g, Minecraft mc, boolean editing) {
+        java.util.List<String[]> rows = new java.util.ArrayList<>(); // text, marker uuid
         for (var e : Relay.marks.entrySet()) {
             var ent = mc.level.players().stream().filter(p -> GangRelayClient.uuid(p).equals(e.getKey())).findFirst();
             boolean seen = ent.isPresent() && GangRelayClient.canSee(ent.get());
-            String line = "⚔ " + GangRelayClient.playerName(e.getKey()) + (seen ? " ◉" : "") + "  by " + Relay.nameOf(e.getValue());
-            g.fill(2, y - 1, 6 + mc.font.width(line), y + 9, 0x60000000);
-            g.text(mc.font, line, 4, y, argb(Relay.color(e.getValue()), 0xFF), true);
+            rows.add(new String[]{"⚔ " + GangRelayClient.playerName(e.getKey()) + (seen ? " ◉" : "") + "  by " + Relay.nameOf(e.getValue()), e.getValue()});
+        }
+        if (rows.isEmpty() && editing) {
+            rows.add(new String[]{"⚔ Enemy ◉  by Teammate", "00000000000000000000000000000001"});
+            rows.add(new String[]{"⚔ Enemy  by You", "00000000000000000000000000000002"});
+        }
+        int w = 0, y = 2;
+        g.text(mc.font, "Targets", 4, y, 0xFFAAAAAA, true);
+        y += 10;
+        for (String[] r : rows) w = Math.max(w, mc.font.width(r[0]));
+        for (String[] r : rows) {
+            g.fill(2, y - 1, 6 + w, y + 9, 0x60000000);
+            g.text(mc.font, r[0], 4, y, argb(Relay.color(r[1]), 0xFF), true);
             y += 10;
         }
+        return new int[]{Math.max(w + 8, 60), y};
+    }
+
+    // --- kill feed: last few lines, each fades out after 10s ---
+    record FeedLine(String text, int color, long at) {}
+    static final java.util.Deque<FeedLine> feed = new java.util.ArrayDeque<>();
+
+    static void addFeed(String text, int color) {
+        feed.addFirst(new FeedLine(text, color, System.currentTimeMillis()));
+        while (feed.size() > 5) feed.removeLast();
+    }
+
+    static int[] feed(GuiGraphicsExtractor g, Minecraft mc, boolean editing) {
+        long now = System.currentTimeMillis();
+        feed.removeIf(l -> now - l.at() > 10_000);
+        var lines = new java.util.ArrayList<>(feed);
+        if (lines.isEmpty() && editing) {
+            lines.add(new FeedLine("⚔ Teammate killed Enemy", 0x55FF55, now));
+            lines.add(new FeedLine("☠ Teammate was killed by Enemy", 0xFF5555, now));
+        }
+        int w = 0, y = 2;
+        for (var l : lines) w = Math.max(w, mc.font.width(l.text()));
+        for (var l : lines) {
+            int alpha = (int) (255 * Math.clamp(1 - (now - l.at() - 7000) / 3000.0, 0.1, 1)); // fade over the last 3s
+            g.fill(2, y - 1, 6 + w, y + 9, (alpha / 3) << 24);
+            g.text(mc.font, l.text(), 4, y, argb(l.color(), alpha), true);
+            y += 10;
+        }
+        return new int[]{Math.max(w + 8, 60), Math.max(y, 12)};
     }
 
     static final Identifier HEART_GOLD = Identifier.withDefaultNamespace("hud/heart/absorbing_full");
@@ -193,10 +288,9 @@ final class Hud {
         return info != null ? info.getSkin() : DefaultPlayerSkin.get(id);
     }
 
-    static void wheel(GuiGraphicsExtractor g, Minecraft mc) {
+    static void wheel(GuiGraphicsExtractor g, Minecraft mc, int chosen) {
         int cx = g.guiWidth() / 2, cy = g.guiHeight() / 2, r = 40;
         int[][] off = {{0, -r}, {r, 0}, {0, r}, {-r, 0}};
-        int chosen = GangRelayClient.wheelChoice();
         for (int i = 0; i < 4; i++) {
             String k = GangRelayClient.WHEEL[i];
             int col = argb(KIND_COLOR.get(k), i == chosen ? 0xFF : 0x90);

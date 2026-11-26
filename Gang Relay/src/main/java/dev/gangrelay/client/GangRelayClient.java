@@ -48,12 +48,12 @@ public class GangRelayClient implements ClientModInitializer {
     static final KeyMapping chatToggleKey = key("chat_toggle", GLFW.GLFW_KEY_Y);
     static final KeyMapping hudKey = key("hud_toggle", GLFW.GLFW_KEY_H);
     static final KeyMapping rallyKey = key("rally", -1);
+    static final KeyMapping editKey = key("hud_edit", -1);
+    static boolean openEditor; // opened next tick (commands run while the chat screen is still closing)
     static final KeyMapping[] pingKeys = {key("ping_enemy", -1), key("ping_go", -1), key("ping_retreat", -1), key("ping_defend", -1)};
 
     static boolean partyChatMode;
     // ping wheel: hold key, flick the camera, release. Camera snaps back afterwards.
-    static boolean wheelOpen;
-    static float wheelYaw, wheelPitch;
     static long lastPosSent, lastHurt;
     static Vec3 lastPos = Vec3.ZERO;
     static float lastHp, lastAbs, lastMax;
@@ -152,6 +152,7 @@ public class GangRelayClient implements ClientModInitializer {
                         setHud(!"off".equalsIgnoreCase(StringArgumentType.getString(c, "on")));
                         return 1;
                     })))
+                    .then(literal("edit").executes(c -> { openEditor = true; return 1; }))
                     .then(literal("rally")
                             .executes(c -> { setRally(lookTarget()); return 1; })
                             .then(literal("here").executes(c -> { setRally(Minecraft.getInstance().player.position()); return 1; }))
@@ -161,6 +162,13 @@ public class GangRelayClient implements ClientModInitializer {
                         Relay.cfg.setProperty("sounds", String.valueOf(on));
                         Relay.saveConfig();
                         say(Component.literal("Sounds " + (on ? "on" : "off")));
+                        return 1;
+                    })))
+                    .then(literal("pingtext").then(argument("on", StringArgumentType.word()).executes(c -> {
+                        boolean on = !"off".equalsIgnoreCase(StringArgumentType.getString(c, "on"));
+                        Relay.cfg.setProperty("ping_text", String.valueOf(on));
+                        Relay.saveConfig();
+                        say(Component.literal("Pings: " + (on ? "icon + text" : "icon only")));
                         return 1;
                     })))
                     .then(literal("size").then(argument("scale", com.mojang.brigadier.arguments.FloatArgumentType.floatArg(0.2f, 2f)).executes(c -> {
@@ -180,7 +188,7 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     static int help(CommandContext<FabricClientCommandSource> c) {
-        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | rally [here|clear] | lowhp <hearts> | hud on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
+        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
                 .withStyle(ChatFormatting.GRAY));
         return 1;
     }
@@ -266,6 +274,31 @@ public class GangRelayClient implements ClientModInitializer {
                 p.kind().equals("retreat") ? 0.7f : 1.2f);
     }
 
+    // --- world ID: same server address + same dimension + same world seed (tells subservers apart) ---
+    private static Object cachedLevel;
+    private static String cachedWorldId = "";
+
+    /**
+     * Short hash of server address | dimension | hashed world seed. Sent instead of the plain dimension, so
+     * teammates only see each other's markers/pings when they are in the very same world. Hashed, so the relay
+     * never learns which server you play on.
+     */
+    static String worldId() {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null) return "";
+        if (mc.level == cachedLevel) return cachedWorldId;
+        var sd = mc.getCurrentServer();
+        String server = sd == null ? "singleplayer" : sd.ip.toLowerCase();
+        long seed = ((dev.gangrelay.client.mixin.BiomeManagerAccessor) mc.level.getBiomeManager()).gangRelay$hashedSeed();
+        String raw = server + "|" + mc.level.dimension().identifier() + "|" + seed;
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            cachedWorldId = java.util.HexFormat.of().formatHex(h, 0, 8);
+        } catch (Exception e) { cachedWorldId = raw.hashCode() + ""; }
+        cachedLevel = mc.level;
+        return cachedWorldId;
+    }
+
     static String uuid(Entity e) { return e.getUUID().toString().replace("-", ""); }
 
     /** Line of sight from our camera to any of 3 points on the target. ponytail: 3 rays, outline may leak at block edges. */
@@ -306,7 +339,7 @@ public class GangRelayClient implements ClientModInitializer {
         m.addProperty("x", at.x);
         m.addProperty("y", at.y);
         m.addProperty("z", at.z);
-        m.addProperty("dim", Minecraft.getInstance().level.dimension().identifier().toString());
+        m.addProperty("dim", worldId());
         Relay.send(m);
     }
 
@@ -323,11 +356,10 @@ public class GangRelayClient implements ClientModInitializer {
         overlay("Gang HUD " + (on ? "shown" : "hidden"), ChatFormatting.GRAY);
     }
 
+    /** Kill feed goes to its own movable HUD box (see Hud.feed), not chat. */
     static void feed(String uuid, String name, String kind, String other) {
-        var line = Component.literal("[Crew] ").withStyle(ChatFormatting.DARK_AQUA);
-        if (kind.equals("kill")) line.append(Component.literal("⚔ " + name + " killed " + (other.isEmpty() ? "someone" : other)).withStyle(ChatFormatting.GREEN));
-        else line.append(Component.literal("☠ " + name + (other.isEmpty() ? " died" : " was killed by " + other)).withStyle(ChatFormatting.RED));
-        say(line);
+        if (kind.equals("kill")) Hud.addFeed("⚔ " + name + " killed " + (other.isEmpty() ? "someone" : other), 0x55FF55);
+        else Hud.addFeed("☠ " + name + (other.isEmpty() ? " died" : " was killed by " + other), 0xFF5555);
     }
 
     static void sendFeed(String kind, String other) {
@@ -353,6 +385,7 @@ public class GangRelayClient implements ClientModInitializer {
         lastPingSent = now;
         var m = Relay.msg("ping");
         m.addProperty("kind", kind);
+        m.addProperty("dim", worldId()); // world ID: receivers only show pings from their own server/subserver/dimension
         m.addProperty("x", at.x);
         m.addProperty("y", at.y);
         m.addProperty("z", at.z);
@@ -423,14 +456,6 @@ public class GangRelayClient implements ClientModInitializer {
         if (on) sound(SoundEvents.NOTE_BLOCK_BELL, 1.8f);
     }
 
-    static int wheelChoice() {
-        var p = Minecraft.getInstance().player;
-        float dx = p.getYRot() - wheelYaw, dy = p.getXRot() - wheelPitch;
-        if (dx * dx + dy * dy < 16) return -1; // under 4 degrees: no choice yet
-        if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 1 : 3;
-        return dy < 0 ? 0 : 2;
-    }
-
     static void tick(Minecraft mc) {
         if (mc.player == null) return;
         Relay.lobbyTick();
@@ -446,24 +471,15 @@ public class GangRelayClient implements ClientModInitializer {
 
         for (int i = 0; i < pingKeys.length; i++) while (pingKeys[i].consumeClick()) sendPing(WHEEL[i], lookTarget());
 
-        // ping wheel
-        if (wheelKey.isDown() && !wheelOpen) {
-            wheelOpen = true;
-            wheelYaw = p.getYRot();
-            wheelPitch = p.getXRot();
-        } else if (!wheelKey.isDown() && wheelOpen) {
-            wheelOpen = false;
-            int c = wheelChoice();
-            p.setYRot(wheelYaw);
-            p.setXRot(wheelPitch);
-            sendPing(c < 0 ? "go" : WHEEL[c], lookTarget());
-        }
-        while (wheelKey.consumeClick()) {} // drain
+        // ping wheel: opens a cursor overlay; the camera never moves (see PingWheelScreen)
+        while (wheelKey.consumeClick()) if (mc.screen == null) mc.setScreen(new PingWheelScreen(lookTarget()));
 
         while (markKey.consumeClick()) markPressed();
 
         while (hudKey.consumeClick()) setHud(Relay.hudHidden());
         while (rallyKey.consumeClick()) setRally(lookTarget());
+        while (editKey.consumeClick()) openEditor = true;
+        if (openEditor && mc.screen == null) { openEditor = false; mc.setScreen(new HudEditor()); }
 
         // own death -> death ping now, kill-feed line 1.5s later (gives the server death message time to name the killer)
         boolean dead = p.isDeadOrDying();
@@ -501,7 +517,7 @@ public class GangRelayClient implements ClientModInitializer {
                 m.addProperty("max", p.getMaxHealth());
                 m.addProperty("abs", p.getAbsorptionAmount());
                 m.addProperty("combat", now - lastHurt < 8000);
-                m.addProperty("dim", mc.level.dimension().identifier().toString());
+                m.addProperty("dim", worldId());
                 Relay.send(m);
                 lastPosSent = now;
                 lastPos = p.position();

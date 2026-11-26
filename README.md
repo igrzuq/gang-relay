@@ -23,7 +23,8 @@ what is sent and how to verify a release.
 | `/crew kick <name>`, `/crew leader <name>` | Leader only |
 | `/crew rally`, `/crew rally here`, `/crew rally clear` | Leader's rally point |
 | `/crew lowhp <hearts>` | Low-HP alert / help-ping threshold (default 3) |
-| `/crew size <0.2-2>`, `/crew hud on\|off`, `/crew sounds on\|off` | Display |
+| `/crew edit` | Move / resize the HUD boxes (party, targets, kill feed, party-chat label), marker size, ping text |
+| `/crew size <0.2-2>`, `/crew pingtext on\|off`, `/crew hud on\|off`, `/crew sounds on\|off` | Display |
 | `/crew panel` | Admin whitelist panel (admin only) |
 | `/cc <message>` | Party chat |
 
@@ -31,7 +32,7 @@ what is sent and how to verify a release.
 
 | Default | |
 |---|---|
-| G (hold) | Ping wheel: flick up/right/down/left for enemy/go/retreat/defend |
+| G (hold) | Ping wheel: move the cursor up/right/down/left for enemy/go/retreat/defend, release to ping (camera stays still) |
 | V | Mark / unmark the enemy you're looking at. V at nobody = clear your marks |
 | Y | Toggle all chat to party |
 | H | Show / hide the gang HUD |
