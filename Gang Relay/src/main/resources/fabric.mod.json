@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "gang_relay",
+	"version": "${version}",
+	"name": "Gang Relay",
+	"description": "Party markers, pings, party chat and line-of-sight target marks for your crew.",
+	"authors": ["igrzuq"],
+	"license": "All-Rights-Reserved",
+	"icon": "assets/gang_relay/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["dev.gangrelay.client.GangRelayClient"]
+	},
+	"mixins": [
+		{ "config": "gang_relay.client.mixins.json", "environment": "client" }
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.1.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

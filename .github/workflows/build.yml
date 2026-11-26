@@ -1,0 +1,19 @@
+# Build the mod on every push / PR (no release).
+name: build
+on: [pull_request, push]
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: Gang Relay
+    steps:
+      - uses: actions/checkout@v6
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - run: chmod +x ./gradlew && ./gradlew build
+      - run: sha256sum build/libs/*.jar
