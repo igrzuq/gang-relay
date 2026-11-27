@@ -42,7 +42,14 @@ what is sent and how to verify a release.
 | Y | Toggle all chat to party |
 | H | Show / hide the gang HUD |
 | F6 / F7 | Answer a ready check: ready / not ready |
-| unbound | Separate ping keys, set rally point, focus target (leader), share my coordinates |
+| B | Focus target (leader): the enemy you're looking at. Again, or at nobody = clear focus |
+| N | Rally point (leader): set where you look. Looking at the current rally = clear it |
+| J | Share my coordinates |
+| K | Clear: your marks, plus focus and rally if you're leader, and the pings on your screen (also `/crew clear`) |
+| Right Shift | Settings |
+| unbound | Separate ping keys, marked players panel, HUD layout editor |
+
+Updating from 1.5.0 binds B / N / J / K / Right Shift once, unless you already use that key for something else.
 
 ## Automatic
 

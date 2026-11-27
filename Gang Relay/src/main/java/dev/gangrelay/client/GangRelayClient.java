@@ -63,14 +63,18 @@ public class GangRelayClient implements ClientModInitializer {
     static final KeyMapping markKey = key("mark", GLFW.GLFW_KEY_V);
     static final KeyMapping chatToggleKey = key("chat_toggle", GLFW.GLFW_KEY_Y);
     static final KeyMapping hudKey = key("hud_toggle", GLFW.GLFW_KEY_H);
-    static final KeyMapping rallyKey = key("rally", -1);
+    // defaults avoid vanilla keys (C/X hotbar, P social, L advancements, F-keys used by F3 combos)
+    static final KeyMapping rallyKey = key("rally", GLFW.GLFW_KEY_N);
     static final KeyMapping editKey = key("hud_edit", -1);
     static final KeyMapping readyYesKey = key("ready_yes", GLFW.GLFW_KEY_F6);
     static final KeyMapping readyNoKey = key("ready_no", GLFW.GLFW_KEY_F7);
-    static final KeyMapping settingsKey = key("settings", -1);
+    static final KeyMapping settingsKey = key("settings", GLFW.GLFW_KEY_RIGHT_SHIFT);
     static final KeyMapping targetsKey = key("targets", -1);
-    static final KeyMapping focusKey = key("focus", -1);
-    static final KeyMapping shareKey = key("share_coords", -1);
+    static final KeyMapping focusKey = key("focus", GLFW.GLFW_KEY_B);
+    static final KeyMapping shareKey = key("share_coords", GLFW.GLFW_KEY_J);
+    static final KeyMapping clearKey = key("clear", GLFW.GLFW_KEY_K);
+    /** Keys that got a default in 1.5.1: bound once on installs where they were saved as unbound. */
+    static final KeyMapping[] NEW_DEFAULTS = {rallyKey, settingsKey, focusKey, shareKey, clearKey};
     static boolean openTargets;
     static boolean openSettings;
     static boolean openEditor; // opened next tick (commands run while the chat screen is still closing)
@@ -188,6 +192,7 @@ public class GangRelayClient implements ClientModInitializer {
                             .executes(c -> { focusPressed(); return 1; })
                             .then(literal("clear").executes(c -> { setFocus(null); return 1; })))
                     .then(literal("here").executes(c -> { shareCoords(); return 1; }))
+                    .then(literal("clear").executes(c -> { clearAll(); return 1; }))
                     .then(literal("ready")
                             .executes(c -> { startReadyCheck(); return 1; })
                             .then(literal("yes").executes(c -> { answerReady(true); return 1; }))
@@ -227,7 +232,7 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     static int help(CommandContext<FabricClientCommandSource> c) {
-        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | settings | targets | focus [clear] | here | ready [yes|no] | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
+        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | settings | targets | focus [clear] | here | clear | ready [yes|no] | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
                 .withStyle(ChatFormatting.GRAY));
         return 1;
     }
@@ -464,6 +469,43 @@ public class GangRelayClient implements ClientModInitializer {
         Relay.send(m);
     }
 
+    /** Rally key toggles: looking at the current rally point (within 6 blocks) clears it, anywhere else moves it there. */
+    static void rallyPressed() {
+        Vec3 at = lookTarget();
+        if (Relay.rally != null && at != null && at.distanceTo(Relay.rally) < 6) clearRally();
+        else setRally(at);
+    }
+
+    /** One key to tidy up: your marks, plus focus and rally if you lead; also hides pings on your own screen. */
+    static void clearAll() {
+        if (!Relay.connected()) { overlay("Not in a party", ChatFormatting.GRAY); return; }
+        var mine = Relay.marks.entrySet().stream().filter(e -> e.getValue().equals(Relay.you)).map(java.util.Map.Entry::getKey).toList();
+        for (String id : mine) TargetsScreen.unmark(id);
+        String what = mine.size() + " mark(s)";
+        if (isLeader()) {
+            if (Relay.focus != null) { setFocus(null); what += ", focus"; }
+            if (Relay.rally != null) { clearRally(); what += ", rally"; }
+        }
+        Relay.pings.clear();
+        overlay("Cleared " + what + " and pings", ChatFormatting.GRAY);
+    }
+
+    /**
+     * 1.5.0 shipped some keys unbound, and Minecraft saved that, so new defaults wouldn't show up.
+     * Once per install: bind those still-unbound keys to their default (skipped if the key is already taken).
+     */
+    static void applyNewDefaults(Minecraft mc) {
+        for (var k : NEW_DEFAULTS) {
+            if (!k.isUnbound()) continue;
+            boolean taken = java.util.Arrays.stream(mc.options.keyMappings).anyMatch(o -> o != k && o.saveString().equals(k.getDefaultKey().getName()));
+            if (!taken) k.setKey(k.getDefaultKey());
+        }
+        KeyMapping.resetMapping();
+        mc.options.save();
+        Relay.cfg.setProperty("keys_v2", "true");
+        Relay.saveConfig();
+    }
+
     static void clearRally() {
         if (!java.util.Objects.equals(Relay.you, Relay.leader)) { say(Component.literal("Only the leader can clear the rally point.")); return; }
         var m = Relay.msg("rally");
@@ -605,7 +647,9 @@ public class GangRelayClient implements ClientModInitializer {
         while (markKey.consumeClick()) markPressed();
 
         while (hudKey.consumeClick()) setHud(Relay.hudHidden());
-        while (rallyKey.consumeClick()) setRally(lookTarget());
+        while (rallyKey.consumeClick()) rallyPressed();
+        while (clearKey.consumeClick()) clearAll();
+        if (!Relay.cfg.containsKey("keys_v2")) applyNewDefaults(mc);
         while (editKey.consumeClick()) openEditor = true;
         while (settingsKey.consumeClick()) openSettings = true;
         while (targetsKey.consumeClick()) openTargets = true;
