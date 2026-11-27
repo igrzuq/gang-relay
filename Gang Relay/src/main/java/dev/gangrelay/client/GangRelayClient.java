@@ -190,7 +190,8 @@ public class GangRelayClient implements ClientModInitializer {
                     .then(literal("targets").executes(c -> { openTargets = true; return 1; }))
                     .then(literal("focus")
                             .executes(c -> { focusPressed(); return 1; })
-                            .then(literal("clear").executes(c -> { setFocus(null); return 1; })))
+                            .then(literal("clear").executes(c -> { setFocus(null); return 1; }))
+                            .then(argument("name", StringArgumentType.word()).executes(c -> { focusByName(StringArgumentType.getString(c, "name")); return 1; })))
                     .then(literal("here").executes(c -> { shareCoords(); return 1; }))
                     .then(literal("clear").executes(c -> { clearAll(); return 1; }))
                     .then(literal("ready")
@@ -232,7 +233,7 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     static int help(CommandContext<FabricClientCommandSource> c) {
-        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | settings | targets | focus [clear] | here | clear | ready [yes|no] | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
+        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | settings | targets | focus [name|clear] | here | clear | ready [yes|no] | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
                 .withStyle(ChatFormatting.GRAY));
         return 1;
     }
@@ -334,7 +335,8 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     static void pingSound(Relay.Ping p) {
-        sound(p.kind().equals("enemy") || p.kind().equals("death") ? SoundEvents.NOTE_BLOCK_BELL : SoundEvents.NOTE_BLOCK_PLING,
+        if (p.kind().equals("death")) { sound(SoundEvents.NOTE_BLOCK_DIDGERIDOO, 0.6f); return; } // teammate down: its own low sound
+        sound(p.kind().equals("enemy") ? SoundEvents.NOTE_BLOCK_BELL : SoundEvents.NOTE_BLOCK_PLING,
                 p.kind().equals("retreat") ? 0.7f : 1.2f);
     }
 
@@ -413,6 +415,16 @@ public class GangRelayClient implements ClientModInitializer {
         setFocus(id == null || id.equals(Relay.focus) ? null : id);
     }
 
+    /** /crew focus <name>: tab-list lookup, so no line of sight needed to set it (the outline still only shows in sight). */
+    static void focusByName(String name) {
+        var conn = Minecraft.getInstance().getConnection();
+        var info = conn == null ? null : conn.getPlayerInfo(name);
+        if (info == null) { say(Component.literal(name + " isn't on this server.")); return; }
+        String id = info.getProfile().id().toString().replace("-", "");
+        if (Relay.members.containsKey(id) || id.equals(Relay.you)) { say(Component.literal("That's a teammate.")); return; }
+        setFocus(id);
+    }
+
     static void focusChanged() {
         if (Relay.focus == null) { overlay("Focus cleared", ChatFormatting.GRAY); return; }
         overlay("◎ FOCUS: " + playerName(Relay.focus), ChatFormatting.RED);
@@ -434,7 +446,7 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     // --- share coordinates: a 60s waypoint for the crew + a chat line with the numbers ---
-    static long pingLife(Relay.Ping p) { return p.kind().equals("here") ? 60_000 : 10_000; }
+    static long pingLife(Relay.Ping p) { return p.kind().equals("here") ? 60_000 : p.kind().equals("death") ? 30_000 : 10_000; }
 
     static void shareCoords() {
         if (!Relay.connected()) { say(Component.literal("You're not in a party.")); return; }
@@ -521,6 +533,7 @@ public class GangRelayClient implements ClientModInitializer {
 
     /** Kill feed goes to its own movable HUD box (see Hud.feed), not chat. */
     static void feed(String uuid, String name, String kind, String other) {
+        if (kind.equals("kill")) sound(SoundEvents.NOTE_BLOCK_CHIME, 1.6f);
         if (kind.equals("kill")) Hud.addFeed("⚔ " + name + " killed " + (other.isEmpty() ? "someone" : other), 0x55FF55);
         else Hud.addFeed("☠ " + name + (other.isEmpty() ? " died" : " was killed by " + other), 0xFF5555);
     }

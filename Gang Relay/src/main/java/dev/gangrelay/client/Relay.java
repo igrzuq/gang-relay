@@ -24,7 +24,14 @@ import java.util.function.Consumer;
 /** Connection to the crew relay + everything we know about the party. All state is touched on the MC thread. */
 public final class Relay {
     /** dim = world ID (see GangRelayClient.worldId), not the plain dimension name. */
-    public record Member(String uuid, String name, Vec3 pos, float hp, float maxHp, float abs, boolean combat, String foe, String dim, long seen) {}
+    public record Member(String uuid, String name, Vec3 pos, float hp, float maxHp, float abs, boolean combat, String foe, String dim, long seen, long moved) {
+        static final long AFK_MS = 120_000;
+        /** No movement, hp change or combat for 2 min. Judged on our side from their updates; nothing extra is sent. */
+        public boolean afk() { return pos != null && System.currentTimeMillis() - moved > AFK_MS; }
+    }
+    /** Teammates who disconnected this session: name + when, shown greyed in the sidebar for 30 min. */
+    public record Gone(String name, long at) {}
+    static final Map<String, Gone> gone = new java.util.LinkedHashMap<>();
     public record Ping(String uuid, String kind, Vec3 pos, String dim, long at) {}
 
     // --- config (config/gang_relay.properties) ---
@@ -227,6 +234,7 @@ public final class Relay {
         focus = null;
         readyUntil = readyShowUntil = 0;
         members.clear();
+        gone.clear();
         marks.clear();
         pings.clear();
         if (forget) { cfg.remove("party"); saveConfig(); }
@@ -301,28 +309,34 @@ public final class Relay {
                 leader = m.get("leader").getAsString();
                 for (var e : m.getAsJsonArray("members")) {
                     var o = e.getAsJsonObject();
-                    members.put(o.get("uuid").getAsString(), new Member(o.get("uuid").getAsString(), o.get("name").getAsString(), null, 20, 20, 0, false, "", "", now));
+                    members.put(o.get("uuid").getAsString(), new Member(o.get("uuid").getAsString(), o.get("name").getAsString(), null, 20, 20, 0, false, "", "", now, now));
                 }
+                gone.keySet().removeAll(members.keySet());
                 readMarks(m);
                 readRally(m);
                 readFocus(m);
                 info("Joined party (" + (members.size() + 1) + " online). /crew code for the invite code.");
             }
             case "join" -> {
-                members.put(uuid, new Member(uuid, m.get("name").getAsString(), null, 20, 20, 0, false, "", "", now));
+                members.put(uuid, new Member(uuid, m.get("name").getAsString(), null, 20, 20, 0, false, "", "", now, now));
+                gone.remove(uuid);
                 info(m.get("name").getAsString() + " joined the party.");
             }
             case "leave" -> {
-                var gone = members.remove(uuid);
-                if (gone != null) info(gone.name() + " left the party.");
+                var left = members.remove(uuid);
+                if (left != null) { info(left.name() + " left the party."); gone.put(uuid, new Gone(left.name(), now)); }
             }
             case "pos" -> {
                 var old = members.get(uuid);
                 if (old == null) return;
                 float hp = m.get("hp").getAsFloat();
                 if (hp > 0 && hp <= lowHp() && old.hp() > lowHp()) GangRelayClient.lowHp(old.name(), hp);
-                members.put(uuid, new Member(uuid, old.name(), new Vec3(m.get("x").getAsDouble(), m.get("y").getAsDouble(), m.get("z").getAsDouble()),
-                        hp, m.has("max") ? m.get("max").getAsFloat() : 20, m.has("abs") ? m.get("abs").getAsFloat() : 0, m.get("combat").getAsBoolean(), m.has("foe") ? m.get("foe").getAsString() : "", m.get("dim").getAsString(), now));
+                var pos = new Vec3(m.get("x").getAsDouble(), m.get("y").getAsDouble(), m.get("z").getAsDouble());
+                boolean combat = m.get("combat").getAsBoolean();
+                boolean active = old.pos() == null || pos.distanceToSqr(old.pos()) > 0.01 || hp != old.hp() || combat;
+                members.put(uuid, new Member(uuid, old.name(), pos,
+                        hp, m.has("max") ? m.get("max").getAsFloat() : 20, m.has("abs") ? m.get("abs").getAsFloat() : 0, combat, m.has("foe") ? m.get("foe").getAsString() : "", m.get("dim").getAsString(), now,
+                        active ? now : old.moved()));
             }
             case "ping" -> {
                 var p = new Ping(uuid, m.get("kind").getAsString(), new Vec3(m.get("x").getAsDouble(), m.get("y").getAsDouble(), m.get("z").getAsDouble()),

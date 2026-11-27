@@ -190,14 +190,22 @@ final class Hud {
         var me = mc.player;
         String myId = Objects.requireNonNullElse(Relay.you, GangRelayClient.uuid(me));
         y = row(g, mc, y, myId, Objects.equals(Relay.you, Relay.leader), me.getName().getString(), me.getHealth(), me.getMaxHealth(), me.getAbsorptionAmount(),
-                GangRelayClient.lastHurt > System.currentTimeMillis() - 8000 || !GangRelayClient.foe().isEmpty(), GangRelayClient.foe(), "");
+                GangRelayClient.lastHurt > System.currentTimeMillis() - 8000 || !GangRelayClient.foe().isEmpty(), GangRelayClient.foe(), "", false);
         for (var mem : Relay.members.values()) {
             String dist = mem.pos() == null ? "" : !GangRelayClient.worldId().equals(mem.dim()) ? "away" : Math.round(mem.pos().distanceTo(me.position())) + "m";
-            y = row(g, mc, y, mem.uuid(), mem.uuid().equals(Relay.leader), mem.name(), mem.hp(), mem.maxHp(), mem.abs(), mem.combat(), mem.foe(), dist);
+            y = row(g, mc, y, mem.uuid(), mem.uuid().equals(Relay.leader), mem.name(), mem.hp(), mem.maxHp(), mem.abs(), mem.combat(), mem.foe(), dist, mem.afk());
+        }
+        long now = System.currentTimeMillis();
+        Relay.gone.values().removeIf(x -> now - x.at() > 30 * 60_000);
+        for (var x : Relay.gone.values()) {
+            String t = x.name() + "  offline " + Math.max(1, (now - x.at()) / 60_000) + "m";
+            g.fill(2, y - 2, W, y + 9, 0x40000000);
+            g.text(mc.font, t, 4, y, 0xFF808080, true);
+            y += 12;
         }
         if (editing && Relay.members.isEmpty()) { // preview rows so there's something to place
-            y = row(g, mc, y, "00000000000000000000000000000001", false, "Teammate", 14, 20, 4, true, "Enemy", "42m");
-            y = row(g, mc, y, "00000000000000000000000000000002", false, "Teammate", 5, 20, 0, false, "", "130m");
+            y = row(g, mc, y, "00000000000000000000000000000001", false, "Teammate", 14, 20, 4, true, "Enemy", "42m", false);
+            y = row(g, mc, y, "00000000000000000000000000000002", false, "Teammate", 5, 20, 0, false, "", "130m", true);
         }
         return new int[]{W + 2, y};
     }
@@ -302,16 +310,16 @@ final class Hud {
 
     /** Row: 16px head | name + distance, hearts underneath (10 per line, golden absorption after red, max 2 lines). */
     static int row(GuiGraphicsExtractor g, Minecraft mc, int y, String uuid, boolean leader, String name,
-                   float hp, float max, float abs, boolean combat, String foe, String dist) {
+                   float hp, float max, float abs, boolean combat, String foe, String dist, boolean afk) {
         int red = (int) Math.ceil(Math.max(max, 1) / 2), gold = (int) Math.ceil(abs / 2), slots = red + gold;
         boolean asText = slots > 20; // e.g. 100 max HP: hearts would be unreadable
         int lines = asText ? 1 : (slots + 9) / 10, h = 12 + lines * 7;
 
         g.fill(2, y - 2, W, y + h, 0x60000000);
         PlayerFaceExtractor.extractRenderState(g, skin(mc, uuid), 4, y, 16);
-        g.text(mc.font, (leader ? "★" : "") + name, 23, y, argb(Relay.color(uuid), 0xFF), true);
-        String right = (combat ? "⚔ " + (foe.isEmpty() ? "" : foe + " ") : "") + dist; // "fighting X": the enemy they last hit
-        g.text(mc.font, right, W - 2 - mc.font.width(right), y, combat ? 0xFFFF5555 : WHITE, true);
+        g.text(mc.font, (leader ? "★" : "") + name, 23, y, afk ? 0xFF808080 : argb(Relay.color(uuid), 0xFF), true);
+        String right = (afk ? "AFK " : combat ? "⚔ " + (foe.isEmpty() ? "" : foe + " ") : "") + dist; // "fighting X": the enemy they last hit
+        g.text(mc.font, right, W - 2 - mc.font.width(right), y, afk ? 0xFF808080 : combat ? 0xFFFF5555 : WHITE, true);
 
         if (asText) {
             String t = "❤ " + Math.round(hp) + "/" + Math.round(max) + (abs > 0 ? "  +" + Math.round(abs) : "");

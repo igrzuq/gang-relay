@@ -27,7 +27,7 @@ Running a crew yourself? See [RELAY.md](RELAY.md) to set up your own relay serve
 | `/crew lowhp <hearts>` | Low-HP alert / help-ping threshold (default 3) |
 | `/crew settings` | All options in one screen |
 | `/crew targets` | Marked players panel: unmark targets even when you can't see them (yours, or anyone's if you're leader) |
-| `/crew focus`, `/crew focus clear` | Leader: make the enemy you're looking at the crew's focus target (pulsing outline, only while in sight) |
+| `/crew focus`, `/crew focus <name>`, `/crew focus clear` | Leader: make the enemy you're looking at (or by name) the crew's focus target (pulsing outline, only while in sight) |
 | `/crew here` | Share your coordinates: a 60s waypoint for the crew plus a chat line you can click to copy |
 | `/crew ready`, `/crew ready yes\|no` | Leader starts a 30s ready check; everyone answers |
 | `/crew edit` | Move / resize the HUD boxes (party, targets, kill feed, party-chat label), marker size, ping text |
@@ -57,6 +57,9 @@ Updating from 1.5.0 binds B / N / J / K / Right Shift once, unless you already u
 
 - **Revenge mark:** when you die, the player the death message names as your killer gets marked in your colour. Turn it off in `/crew settings`.
 - **Fighting X:** while you're hitting an enemy, your crew sees their name next to yours in the party sidebar.
+- **AFK:** a teammate who hasn't moved, taken damage or fought for 2 minutes shows greyed out with "AFK" in the sidebar.
+- **Offline:** teammates who disconnect stay in the sidebar as "offline 12m" for 30 minutes.
+- **Teammate down:** a death marker stays at the spot for 30s, with its own sound; a crew kill plays a chime (sounds toggle in `/crew settings`).
 
 ## Building
 
