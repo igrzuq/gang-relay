@@ -13,44 +13,81 @@ the free limits.
 
 ## What you need
 
-- A free [Cloudflare](https://dash.cloudflare.com/sign-up) account
-- [Node.js](https://nodejs.org) 20 or newer
-- Your Minecraft UUID (look up your name on [namemc.com](https://namemc.com) or [mcuuid.net](https://mcuuid.net))
+- A free [Cloudflare](https://dash.cloudflare.com/sign-up) account. No credit card is needed for the free plan.
+- [Node.js](https://nodejs.org) 20 or newer (the LTS installer is fine). Check with `node -v`.
+- Your Minecraft UUID: look up your name on [namemc.com](https://namemc.com) or [mcuuid.net](https://mcuuid.net).
+  Write it **lowercase without dashes**, e.g. `0f1e2d3c4b5a69788796a5b4c3d2e1f0`.
+- About 15 minutes.
 
-## 1. Get the files ready
+You don't need a server, a domain or port forwarding. Cloudflare hosts the relay.
 
-Put the three relay files in one folder, then run this in that folder:
+## 1. Create the Cloudflare side
+
+1. Sign up at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up) and verify your email.
+2. Open **Workers & Pages** once. Cloudflare asks you to pick a **workers.dev subdomain**
+   (`<something>.workers.dev`). It's part of your relay's address, so pick something that doesn't name your
+   crew or you.
+
+## 2. Get the files ready
+
+Make a folder (e.g. `crew-relay`), put the relay files in it, and open a terminal there.
+On Windows: in Explorer, open the folder, type `powershell` in the address bar and press Enter.
 
 ```sh
 npm install wrangler --save-dev
-npx wrangler login        # opens the browser, log in to Cloudflare and allow access
+npx wrangler login        # opens the browser: log in to Cloudflare and click Allow
+npx wrangler whoami       # should print your account
 ```
 
-## 2. Configure
+The folder should then look like this:
 
-Open `wrangler.jsonc` and change two things:
+```
+crew-relay/
+  worker.js         relay code
+  panel.html        admin web page
+  wrangler.jsonc    settings (next step)
+  package.json      created by npm
+  node_modules/     created by npm, never share or upload this
+```
+
+On Windows, if PowerShell says running scripts is disabled, use `npx.cmd` instead of `npx`.
+
+## 3. Configure
+
+Open `wrangler.jsonc` in any text editor and change two things:
 
 ```jsonc
 {
   "name": "my-crew-relay",                          // any name; it becomes part of the address
-  "vars": { "ADMIN_UUID": "<your uuid, no dashes>" } // the account that may open the admin panel from in game
+  "vars": { "ADMIN_UUID": "<your uuid, lowercase, no dashes>" } // who may open the panel from in game
   // leave everything else as it is
 }
 ```
 
-Pick a name that doesn't already exist in your Cloudflare account. Deploying with the name of an existing
-Worker **replaces** it.
+- Pick a `name` that doesn't already exist in your Cloudflare account. Deploying with the name of an
+  existing Worker **replaces** it. You can see your Workers under Workers & Pages.
+- Leave the `durable_objects` and `migrations` blocks alone. They create the relay's storage on the first
+  deploy.
 
-## 3. Set the admin password
+## 4. Set the admin password
 
-This is the password for the web panel. Type it when asked. It's stored encrypted at Cloudflare and never
-appears in any file:
+This is the password for the web panel. Use a long one that you don't use anywhere else. Type it when asked.
+It's stored encrypted at Cloudflare and never appears in any file:
 
 ```sh
 npx wrangler secret put ADMIN_PASSWORD
 ```
 
-## 4. Deploy
+Check that it's there (this shows only names, never values):
+
+```sh
+npx wrangler secret list
+```
+
+Wrangler asks for the secret's **value** after the command. Don't type the password as part of the
+command, because then it becomes the secret's name.
+
+## 5. Deploy
 
 ```sh
 npx wrangler deploy
@@ -60,7 +97,9 @@ It prints the relay's address (`https://<name>.<your-subdomain>.workers.dev`). T
 thing your crew's mods connect to. Keep it inside the crew: the panel's setup lines already contain it, so you
 never need to post it anywhere.
 
-## 5. Add your crew
+Quick check: open `https://<address>/admin` in a browser. You should see the login page.
+
+## 6. Add your crew
 
 1. Open `https://<your relay address>/admin` and log in with the password.
    In game you can also use `/crew panel` (only works for `ADMIN_UUID`).
@@ -84,6 +123,69 @@ to anyone else. The panel's **Activity** list flags it if someone tries.
 - **Update the relay** when the maintainer sends new files: replace them (keep your `name` and `ADMIN_UUID`),
   then `npx wrangler deploy`. Players stay whitelisted, because the whitelist is stored at Cloudflare and not in the files.
 - **Usage:** Cloudflare dashboard → Workers & Pages → your relay → Metrics.
+- **Live logs** (errors, requests) while you test: `npx wrangler tail`.
+- **Roll back** a bad update: Workers & Pages → your relay → Deployments → pick the previous version.
+
+## Optional: your own domain
+
+If you already have a domain on Cloudflare, you can give the relay a nicer address: Workers & Pages → your
+relay → Settings → **Domains & Routes** → Add → Custom domain (e.g. `relay.example.com`).
+
+Open the panel through the address you want players to use. Setup lines contain whatever address the panel
+was opened on. Players who already have a line with the old address keep working, as long as the
+`workers.dev` address stays enabled.
+
+## Testing before your crew joins
+
+The mod always connects with `https://` / `wss://`, so it can't talk to `npx wrangler dev` on your PC.
+To try changes without touching the live relay:
+
+1. Copy the folder and set a different `name`, e.g. `my-crew-relay-test`.
+2. Deploy it, set its own `ADMIN_PASSWORD`, and add yourself in its panel.
+3. Paste that test line in game (`/crew key …`), try everything, then paste your normal line again.
+
+For quick checks of the relay alone, `npx wrangler dev` works with a `.dev.vars` file next to
+`wrangler.jsonc`:
+
+```
+ADMIN_PASSWORD=some-local-password
+```
+
+Never upload or share `.dev.vars`.
+
+## Troubleshooting
+
+| What you see | Likely cause | Fix |
+|---|---|---|
+| `key rejected` in game | wrong or old key, the line was typed with a typo, or the key is bound to another Minecraft account | give them a **New key**; check **Activity** for "used from another account" |
+| `That address doesn't look right` | the line was cut off or edited | paste the whole line from the panel again |
+| `Key saved, but no relay address yet` | only the key was pasted | paste the full line (key **and** address) |
+| `Couldn't join: … ConnectException` / `relay said 5xx` | wrong address, relay not deployed, or a daily free limit was hit | open `https://<address>/admin` in a browser; check Metrics |
+| `you were kicked from this party` | the leader kicked them from that party | `/crew create` a new party, or the leader makes a new one |
+| `Only the admin can open the panel` | `ADMIN_UUID` doesn't match your account | lowercase, no dashes; redeploy after changing it |
+| `Your gang access was changed by the admin` | the admin removed them or issued a new key | send them their new line |
+| Panel: `Wrong password` / `too many wrong passwords` | typo, or 5 wrong tries | wait 10 minutes; reset with `wrangler secret put ADMIN_PASSWORD` |
+| `wrangler deploy`: `Authentication error` | wrangler isn't logged in, or the login expired | `npx wrangler login` again |
+| `wrangler deploy`: migration error | `migrations` or class names were changed | restore them from the original `wrangler.jsonc` |
+
+## Keeping it safe
+
+- Only you should have the panel password and the Cloudflare login. `wrangler login` gives that PC full
+  access to your Cloudflare account. Use `npx wrangler logout` on a shared PC.
+- `/crew panel` links contain a login token that's valid for 1 hour. Don't share them.
+- Don't post the relay address publicly. It's only needed in the setup lines.
+- Don't upload the relay folder to a public repo, especially `.dev.vars`.
+- If a key leaks, press **New key** for that player. The old one stops working immediately.
+
+## Removing the relay
+
+```sh
+npx wrangler delete
+```
+
+This removes the Worker, and every mod connected to it stops working. Check
+[Cloudflare's Durable Objects docs](https://developers.cloudflare.com/durable-objects/) if you also want
+the stored data deleted.
 
 ## Good to know
 
@@ -104,6 +206,90 @@ described here.
 Recommended setup on Cloudflare: one **Worker** for routing, one **Durable Object per party** (keyed by the
 party code), one singleton Durable Object for the whitelist, keys and invite inboxes. Use **hibernatable
 WebSockets** (`ctx.acceptWebSocket`) so idle parties cost nothing.
+
+### Project skeleton
+
+`wrangler.jsonc`:
+
+```jsonc
+{
+  "name": "my-crew-relay",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "vars": { "ADMIN_UUID": "<your uuid>" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "PARTY", "class_name": "Party" },   // one per party code
+      { "name": "ADMIN", "class_name": "Admin" }    // single instance: whitelist, keys, inboxes
+    ]
+  },
+  // SQLite-backed Durable Objects are the ones available on the free plan
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Party", "Admin"] }]
+}
+```
+
+The overall shape of `worker.js` (sketch, not a working relay):
+
+```js
+import { DurableObject } from "cloudflare:workers";
+
+export default {
+  async fetch(req, env) {
+    const admin = env.ADMIN.get(env.ADMIN.idFromName("admin"));
+    const who = await keyAuth(req, admin);              // see Authentication
+    const m = new URL(req.url).pathname.match(/^\/party\/([0-9a-f]{32})$/);
+    if (m && req.headers.get("Upgrade") === "websocket") {
+      if (!who) return new Response("bad key", { status: 401 });
+      // pass the checked identity on; the Party object trusts only these headers
+      const h = new Headers(req.headers);
+      h.set("x-uuid", who.uuid); h.set("x-name", who.name);
+      return env.PARTY.get(env.PARTY.idFromName(m[1])).fetch(new Request(req, { headers: h }));
+    }
+    // ... POST /party, /lobby, /invite, /admin, /admin/login, panel API
+    return new Response("not found", { status: 404 });
+  },
+};
+
+export class Party extends DurableObject {
+  async fetch(req) {
+    const uuid = req.headers.get("x-uuid"), name = req.headers.get("x-name");
+    // ... refuse kicked players / full party, pick a leader if there is none
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, [uuid]);           // tag = uuid, so getWebSockets(uuid) finds it
+    server.serializeAttachment({ uuid, name });         // survives hibernation
+    server.send(JSON.stringify({ t: "hello", you: uuid /* , leader, members, marks, rally, focus */ }));
+    this.broadcast({ t: "join", uuid, name }, server);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, raw) {
+    // size + rate limit, JSON.parse in try/catch, then one branch per message type
+    // that rebuilds the outgoing message from known fields (see the pos sketch below)
+  }
+
+  async webSocketClose(ws) {
+    // broadcast leave, drop that player's marks, hand leadership on
+  }
+
+  broadcast(obj, except) {
+    const s = JSON.stringify(obj);
+    for (const w of this.ctx.getWebSockets()) if (w !== except) try { w.send(s); } catch {}
+  }
+}
+
+export class Admin extends DurableObject {
+  // whitelist + key hashes in this.ctx.storage, invite inbox sockets, panel tokens, activity log
+}
+```
+
+Things that commonly go wrong when writing one:
+
+- **The Party object must not trust the mod's own headers.** Only the Worker checks the key, then sets
+  `x-uuid`/`x-name` itself. A client could otherwise claim any UUID.
+- **State in plain class fields disappears** when an idle object hibernates. Keep anything important in
+  `ctx.storage` or in the socket attachment.
+- **Party codes must be random**: `crypto.randomUUID()` with the dashes removed gives the 32 hex characters the mod expects. Together with the keys, the code is what
+  keeps a party private.
 
 ### Authentication
 
