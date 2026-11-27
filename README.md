@@ -13,6 +13,8 @@ what is sent and how to verify a release.
    After that it updates itself.
 3. Ask your crew admin for your setup line and paste it in game: `/crew key <key> <address>`.
 
+Running a crew yourself? See [RELAY.md](RELAY.md) to set up your own relay server (free Cloudflare plan).
+
 ## Commands
 
 | Command | |
