@@ -9,5 +9,9 @@
   "key.gang_relay.ping_defend": "Ping: defend",
   "key.gang_relay.hud_toggle": "Show / hide gang HUD",
   "key.gang_relay.rally": "Set rally point (leader)",
-  "key.gang_relay.hud_edit": "Edit HUD layout"
+  "key.gang_relay.hud_edit": "Edit HUD layout",
+  "key.gang_relay.settings": "Gang Relay settings",
+  "key.gang_relay.targets": "Marked players panel",
+  "key.gang_relay.ready_yes": "Ready check: ready",
+  "key.gang_relay.ready_no": "Ready check: not ready"
 }

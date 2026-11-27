@@ -86,12 +86,16 @@ final class Hud {
             scaled(g, cx + 50, cy, () -> sampleMarker(g, mc, "▼", "Teammate 42m", argb(0x55FFFF, 0xFF)));
         }
 
+        if (GangRelayClient.wheelOpen) wheel(g, mc, GangRelayClient.wheelChoice());
+
         // movable elements: drawn at their saved position/scale (see HudEditor)
         placed(g, "sidebar", 0, 0, (gg) -> sidebar(gg, mc, editing));
         if (!Relay.marks.isEmpty() || editing) placed(g, "targets", 0, 0.45f, (gg) -> targets(gg, mc, editing));
         else bounds.remove("targets");
         if (!feed.isEmpty() || editing) placed(g, "feed", 1, 0, (gg) -> feed(gg, mc, editing));
         else bounds.remove("feed");
+        if (now < Relay.readyShowUntil || editing) placed(g, "ready", 0.4f, 0.06f, (gg) -> ready(gg, mc, editing));
+        else bounds.remove("ready");
         // bottom-right, clear of the chat box (left) and hotbar (centre)
         if (GangRelayClient.partyChatMode || editing) placed(g, "chat", 1, 0.9f, (gg) -> {
             String s = "[Party chat]";
@@ -213,6 +217,47 @@ final class Hud {
         return new int[]{Math.max(w + 8, 60), y};
     }
 
+    /** Ready check box: countdown, count, one line per member with ✔ / ✖ / … */
+    static int[] ready(GuiGraphicsExtractor g, Minecraft mc, boolean editing) {
+        long now = System.currentTimeMillis();
+        boolean preview = editing && now >= Relay.readyShowUntil;
+        java.util.List<String[]> rows = new java.util.ArrayList<>(); // name, state, uuid
+        if (preview) {
+            rows.add(new String[]{"You", "y", "00000000000000000000000000000003"});
+            rows.add(new String[]{"Teammate", "n", "00000000000000000000000000000001"});
+            rows.add(new String[]{"Teammate", "?", "00000000000000000000000000000002"});
+        } else {
+            String me = java.util.Objects.requireNonNullElse(Relay.you, "");
+            rows.add(new String[]{mc.getUser().getName(), state(me), me});
+            for (var mem : Relay.members.values()) rows.add(new String[]{mem.name(), state(mem.uuid()), mem.uuid()});
+        }
+        long yes = rows.stream().filter(r -> r[1].equals("y")).count();
+        boolean open = preview || Relay.readyOpen();
+        String head = open ? "READY CHECK " + (preview ? 24 : (Relay.readyUntil - now + 999) / 1000) + "s" : "READY CHECK done";
+        String count = yes + "/" + rows.size() + " ready";
+        String keys = GangRelayClient.readyYesKey.getTranslatedKeyMessage().getString() + " ✔  " + GangRelayClient.readyNoKey.getTranslatedKeyMessage().getString() + " ✖";
+        int w = Math.max(110, Math.max(mc.font.width(head + "  " + count), mc.font.width(keys)) + 8);
+        int h = 24 + rows.size() * 10 + (open ? 10 : 0);
+        g.fill(0, 0, w, h, 0x90000000);
+        g.text(mc.font, head, 4, 3, 0xFFFFFF55, true);
+        g.text(mc.font, count, w - 4 - mc.font.width(count), 3, yes == rows.size() ? 0xFF55FF55 : WHITE, true);
+        int y = 15;
+        for (String[] r : rows) {
+            String mark = r[1].equals("y") ? "✔" : r[1].equals("n") ? "✖" : "…";
+            int col = r[1].equals("y") ? 0xFF55FF55 : r[1].equals("n") ? 0xFFFF5555 : 0xFFAAAAAA;
+            g.text(mc.font, mark, 4, y, col, true);
+            g.text(mc.font, r[0], 16, y, argb(Relay.color(r[2]), 0xFF), true);
+            y += 10;
+        }
+        if (open) g.text(mc.font, keys, 4, y + 2, 0xFFAAAAAA, true);
+        return new int[]{w, h};
+    }
+
+    static String state(String uuid) {
+        Boolean b = Relay.readyAnswers.get(uuid);
+        return b == null ? "?" : b ? "y" : "n";
+    }
+
     // --- kill feed: last few lines, each fades out after 10s ---
     record FeedLine(String text, int color, long at) {}
     static final java.util.Deque<FeedLine> feed = new java.util.ArrayDeque<>();
@@ -298,6 +343,9 @@ final class Hud {
             g.centeredText(mc.font, ICON.get(k), cx + off[i][0], cy + off[i][1] - 9, col);
             g.centeredText(mc.font, k.toUpperCase(), cx + off[i][0], cy + off[i][1] + 1, col);
         }
+        // selector dot
+        int dx = (int) (GangRelayClient.wheelX * 2), dy = (int) (GangRelayClient.wheelY * 2);
+        g.fill(cx + dx - 2, cy + dy - 2, cx + dx + 2, cy + dy + 2, 0xFFFFFFFF);
     }
 
     static int argb(int rgb, int alpha) { return (alpha << 24) | (rgb & 0xFFFFFF); }

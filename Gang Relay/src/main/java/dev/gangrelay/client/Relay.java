@@ -63,6 +63,11 @@ public final class Relay {
     // --- party state ---
     static String partyId, you, leader;
     static Vec3 rally;
+    // ready check: answers by uuid (true ready / false not), open until readyUntil, result shown until readyShowUntil
+    static java.util.Map<String, Boolean> readyAnswers = java.util.Map.of();
+    static long readyUntil, readyShowUntil;
+
+    static boolean readyOpen() { return System.currentTimeMillis() < readyUntil; }
     static String rallyDim;
     static final Map<String, Member> members = new ConcurrentHashMap<>();
     static final Map<String, String> marks = new ConcurrentHashMap<>(); // target uuid -> marker uuid
@@ -100,6 +105,7 @@ public final class Relay {
             try {
                 var b = http.newWebSocketBuilder();
                 for (var h : authHeaders()) b.header(h[0], h[1]);
+                b.header("x-mod-version", Updater.version());
                 lobby = b.buildAsync(URI.create(url().replaceFirst("^http", "ws") + "/lobby"), new WebSocket.Listener() {
                     @Override
                     public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
@@ -115,7 +121,16 @@ public final class Relay {
                         return null;
                     }
                     @Override
-                    public CompletionStage<?> onClose(WebSocket w, int code, String reason) { if (lobby == w) lobby = null; return null; }
+                    public CompletionStage<?> onClose(WebSocket w, int code, String reason) {
+                        if (lobby == w) lobby = null;
+                        if (code == 4010) Minecraft.getInstance().execute(() -> { // admin removed us or issued a new key
+                            leave(true);
+                            cfg.remove("key");
+                            saveConfig();
+                            info("Your gang access was changed by the admin. Ask them for a new /crew key line.");
+                        });
+                        return null;
+                    }
                     @Override
                     public void onError(WebSocket w, Throwable e) { if (lobby == w) lobby = null; }
                 }).join();
@@ -179,6 +194,7 @@ public final class Relay {
             try {
                 var b = http.newWebSocketBuilder();
                 for (var h : authHeaders()) b.header(h[0], h[1]);
+                b.header("x-mod-version", Updater.version());
                 ws = b.buildAsync(URI.create(url().replaceFirst("^http", "ws") + "/party/" + id), new Listener()).join();
                 partyId = id;
                 cfg.setProperty("party", id);
@@ -207,6 +223,7 @@ public final class Relay {
         ws = null;
         partyId = you = leader = null;
         rally = null;
+        readyUntil = readyShowUntil = 0;
         members.clear();
         marks.clear();
         pings.clear();
@@ -313,6 +330,16 @@ public final class Relay {
             }
             case "chat" -> GangRelayClient.partyChat(uuid, m.get("name").getAsString(), m.get("text").getAsString());
             case "marks" -> readMarks(m);
+            case "ready" -> {
+                boolean fresh = !readyOpen();
+                var answers = new java.util.HashMap<String, Boolean>();
+                for (var e : m.getAsJsonObject("answers").entrySet()) answers.put(e.getKey(), e.getValue().getAsBoolean());
+                readyAnswers = answers;
+                readyUntil = now + m.get("left").getAsLong();
+                if (answers.size() >= members.size() + 1) readyUntil = now; // everyone answered
+                readyShowUntil = readyUntil + 5000;
+                if (fresh && readyOpen()) GangRelayClient.readyStarted(nameOf(m.get("by").getAsString()));
+            }
             case "rally" -> {
                 readRally(m);
                 info(rally == null ? "Rally point cleared." : "New rally point set by the leader.");

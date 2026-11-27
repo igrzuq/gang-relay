@@ -23,6 +23,9 @@ what is sent and how to verify a release.
 | `/crew kick <name>`, `/crew leader <name>` | Leader only |
 | `/crew rally`, `/crew rally here`, `/crew rally clear` | Leader's rally point |
 | `/crew lowhp <hearts>` | Low-HP alert / help-ping threshold (default 3) |
+| `/crew settings` | All options in one screen |
+| `/crew targets` | Marked players panel: unmark targets even when you can't see them (yours, or anyone's if you're leader) |
+| `/crew ready`, `/crew ready yes\|no` | Leader starts a 30s ready check; everyone answers |
 | `/crew edit` | Move / resize the HUD boxes (party, targets, kill feed, party-chat label), marker size, ping text |
 | `/crew size <0.2-2>`, `/crew pingtext on\|off`, `/crew hud on\|off`, `/crew sounds on\|off` | Display |
 | `/crew panel` | Admin whitelist panel (admin only) |
@@ -32,10 +35,11 @@ what is sent and how to verify a release.
 
 | Default | |
 |---|---|
-| G (hold) | Ping wheel: move the cursor up/right/down/left for enemy/go/retreat/defend, release to ping (camera stays still) |
+| G (hold) | Ping wheel: while held, the mouse moves a dot up/right/down/left for enemy/go/retreat/defend instead of the camera; release to ping. You can keep walking, sprinting and jumping |
 | V | Mark / unmark the enemy you're looking at. V at nobody = clear your marks |
 | Y | Toggle all chat to party |
 | H | Show / hide the gang HUD |
+| F6 / F7 | Answer a ready check: ready / not ready |
 | unbound | Separate ping keys, set rally point |
 
 ## Building

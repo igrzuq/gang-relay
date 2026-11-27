@@ -41,6 +41,22 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 public class GangRelayClient implements ClientModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("gang_relay");
     static final String[] WHEEL = {"enemy", "go", "retreat", "defend"}; // up, right, down, left
+    public static boolean wheelOpen;
+    static double wheelX, wheelY; // selector offset in "degrees" of mouse movement
+    static Vec3 wheelTarget;      // block looked at when the wheel opened
+
+    /** Called by TurnMixin instead of turning the camera while the wheel is held. */
+    public static void steerWheel(double dx, double dy) {
+        wheelX = Math.clamp(wheelX + dx, -15, 15);
+        wheelY = Math.clamp(wheelY + dy, -15, 15);
+    }
+
+    /** 0 up, 1 right, 2 down, 3 left, -1 centre. */
+    static int wheelChoice() {
+        if (wheelX * wheelX + wheelY * wheelY < 9) return -1;
+        if (Math.abs(wheelX) > Math.abs(wheelY)) return wheelX > 0 ? 1 : 3;
+        return wheelY < 0 ? 0 : 2;
+    }
 
     static final KeyMapping.Category CAT = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("gang_relay", "keys"));
     static final KeyMapping wheelKey = key("wheel", GLFW.GLFW_KEY_G);
@@ -49,6 +65,12 @@ public class GangRelayClient implements ClientModInitializer {
     static final KeyMapping hudKey = key("hud_toggle", GLFW.GLFW_KEY_H);
     static final KeyMapping rallyKey = key("rally", -1);
     static final KeyMapping editKey = key("hud_edit", -1);
+    static final KeyMapping readyYesKey = key("ready_yes", GLFW.GLFW_KEY_F6);
+    static final KeyMapping readyNoKey = key("ready_no", GLFW.GLFW_KEY_F7);
+    static final KeyMapping settingsKey = key("settings", -1);
+    static final KeyMapping targetsKey = key("targets", -1);
+    static boolean openTargets;
+    static boolean openSettings;
     static boolean openEditor; // opened next tick (commands run while the chat screen is still closing)
     static final KeyMapping[] pingKeys = {key("ping_enemy", -1), key("ping_go", -1), key("ping_retreat", -1), key("ping_defend", -1)};
 
@@ -153,6 +175,12 @@ public class GangRelayClient implements ClientModInitializer {
                         return 1;
                     })))
                     .then(literal("edit").executes(c -> { openEditor = true; return 1; }))
+                    .then(literal("settings").executes(c -> { openSettings = true; return 1; }))
+                    .then(literal("targets").executes(c -> { openTargets = true; return 1; }))
+                    .then(literal("ready")
+                            .executes(c -> { startReadyCheck(); return 1; })
+                            .then(literal("yes").executes(c -> { answerReady(true); return 1; }))
+                            .then(literal("no").executes(c -> { answerReady(false); return 1; })))
                     .then(literal("rally")
                             .executes(c -> { setRally(lookTarget()); return 1; })
                             .then(literal("here").executes(c -> { setRally(Minecraft.getInstance().player.position()); return 1; }))
@@ -188,7 +216,7 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     static int help(CommandContext<FabricClientCommandSource> c) {
-        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
+        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | settings | targets | ready [yes|no] | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
                 .withStyle(ChatFormatting.GRAY));
         return 1;
     }
@@ -221,6 +249,26 @@ public class GangRelayClient implements ClientModInitializer {
         say(Component.literal("Saved. Now /crew create or /crew join <code>.").withStyle(ChatFormatting.GREEN));
         Relay.connectLobby();
         return 1;
+    }
+
+    // --- ready check ---
+    static void startReadyCheck() {
+        if (!Relay.connected()) { say(Component.literal("You're not in a party.")); return; }
+        if (!java.util.Objects.equals(Relay.you, Relay.leader)) { say(Component.literal("Only the leader can start a ready check.")); return; }
+        Relay.send(Relay.msg("ready_start"));
+    }
+
+    static void answerReady(boolean yes) {
+        if (!Relay.readyOpen()) { say(Component.literal("No ready check running.")); return; }
+        var m = Relay.msg("ready_answer");
+        m.addProperty("yes", yes);
+        Relay.send(m);
+    }
+
+    static void readyStarted(String by) {
+        sound(SoundEvents.NOTE_BLOCK_PLING, 2f);
+        overlay("READY CHECK by " + by + ": " + readyYesKey.getTranslatedKeyMessage().getString() + " ready, "
+                + readyNoKey.getTranslatedKeyMessage().getString() + " not ready", ChatFormatting.YELLOW);
     }
 
     static void invited(String from) {
@@ -370,7 +418,7 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     static long lastPingSent;
-    static final long PING_COOLDOWN = 1500; // relay also drops pings faster than 1/s
+    static final long PING_COOLDOWN = 1000; // relay also drops pings faster than one per 0.7s
 
     static void overlay(String s, ChatFormatting f) { Minecraft.getInstance().gui.setOverlayMessage(Component.literal(s).withStyle(f), false); }
 
@@ -471,14 +519,27 @@ public class GangRelayClient implements ClientModInitializer {
 
         for (int i = 0; i < pingKeys.length; i++) while (pingKeys[i].consumeClick()) sendPing(WHEEL[i], lookTarget());
 
-        // ping wheel: opens a cursor overlay; the camera never moves (see PingWheelScreen)
-        while (wheelKey.consumeClick()) if (mc.screen == null) mc.setScreen(new PingWheelScreen(lookTarget()));
+        // ping wheel: while held, mouse moves the selector instead of the camera (TurnMixin); you can keep moving
+        boolean held = wheelKey.isDown() && mc.screen == null;
+        if (held && !wheelOpen) { wheelOpen = true; wheelX = wheelY = 0; wheelTarget = lookTarget(); }
+        else if (!held && wheelOpen) {
+            wheelOpen = false;
+            int c = wheelChoice();
+            sendPing(c < 0 ? "go" : WHEEL[c], wheelTarget);
+        }
+        while (wheelKey.consumeClick()) {} // drain
 
         while (markKey.consumeClick()) markPressed();
 
         while (hudKey.consumeClick()) setHud(Relay.hudHidden());
         while (rallyKey.consumeClick()) setRally(lookTarget());
         while (editKey.consumeClick()) openEditor = true;
+        while (settingsKey.consumeClick()) openSettings = true;
+        while (targetsKey.consumeClick()) openTargets = true;
+        if (openTargets && mc.screen == null) { openTargets = false; mc.setScreen(new TargetsScreen()); }
+        if (openSettings && mc.screen == null) { openSettings = false; mc.setScreen(new SettingsScreen()); }
+        while (readyYesKey.consumeClick()) if (Relay.readyOpen()) answerReady(true);
+        while (readyNoKey.consumeClick()) if (Relay.readyOpen()) answerReady(false);
         if (openEditor && mc.screen == null) { openEditor = false; mc.setScreen(new HudEditor()); }
 
         // own death -> death ping now, kill-feed line 1.5s later (gives the server death message time to name the killer)

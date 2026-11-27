@@ -5,7 +5,8 @@
 	"client": [
 		"GlowMixin",
 		"GlowColorMixin",
-		"BiomeManagerAccessor"
+		"BiomeManagerAccessor",
+		"TurnMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

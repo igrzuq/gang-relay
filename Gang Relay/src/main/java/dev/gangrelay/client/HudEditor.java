@@ -31,6 +31,7 @@ final class HudEditor extends Screen {
         }).bounds(cx - 44, y, 88, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Reset"), b -> reset()).bounds(cx + 48, y, 70, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose()).bounds(cx + 122, y, 70, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Settings…"), b -> { Relay.saveConfig(); minecraft.setScreen(new SettingsScreen()); }).bounds(width - 84, 4, 80, 20).build());
     }
 
     static Component pingTextLabel() { return Component.literal("Ping text: " + (Relay.pingText() ? "on" : "off")); }
