@@ -242,6 +242,52 @@ Only what has to survive a restart:
 
 Positions, pings and chat are only passed through, never stored. Don't log IP addresses.
 
+## Limits
+
+### Cloudflare free plan
+
+Approximate limits at the time of writing; check [Cloudflare's pricing page](https://developers.cloudflare.com/workers/platform/pricing/)
+for current numbers.
+
+| | Free plan, per day | What uses it |
+|---|---|---|
+| Worker requests | 100,000 | creating/joining parties, invites, panel |
+| Durable Object requests | 100,000 | WebSocket messages count **20 to 1**, so ~2 million party messages |
+| Durable Object storage | 5 GB total, ~100,000 row writes | marks, rally, focus, whitelist, activity log |
+
+Example: 10 players, ~14 h a day, works out to roughly **30,000 requests a day**, about a third of the limit.
+If a limit is hit, the relay stops answering until the daily reset (00:00 UTC). Nothing is charged, and
+Minecraft itself is not affected.
+
+### Limits built into the relay
+
+| Limit | Value | When it's hit |
+|---|---|---|
+| Message size | 512 bytes | connection closed (`4009`) |
+| Messages per connection | 12 per second | connection closed (`4008`) |
+| Pings | 1 per 0.7 s per player (death pings exempt) | extra pings dropped |
+| Players per party | 30 | `403` party full |
+| Marks per party | 30 | oldest mark dropped |
+| Chat message | 256 characters | cut off |
+| Ready check | 30 s | answers after that are ignored |
+| Wrong panel passwords | 5 tries, then locked 10 min | `429` |
+| Panel login | valid 1 hour | log in again |
+| Activity log | last 300 entries | oldest dropped |
+
+### Limits in the mod
+
+- **Outlines** check line of sight with 3 rays to the target, so at block edges they may show a moment early
+  or late.
+- **Revenge mark** needs the killer's name in the death message to match the tab list exactly. Nicknamed
+  players, mobs and custom death messages aren't marked.
+- **Kill feed** credits a kill to whoever last hit that player within 5 s, which isn't always the server's
+  kill credit.
+- **Fighting X** only knows enemies *you* hit, not who is hitting you.
+- **Shared coordinates and pings** only show for teammates in the same world (same server, subserver and
+  dimension).
+- **The marked players panel** has no scrolling. With very many marks the lowest rows are cut off.
+- **Updates** install when Minecraft closes, so they take effect on the next start.
+
 ### Testing
 
 Run it locally with `npx wrangler dev`, then use two Minecraft clients (or a small WebSocket script) and walk
