@@ -17,8 +17,8 @@ import java.util.Objects;
 
 /** Everything is drawn as 2D HUD projected from world positions: no custom 3D rendering, survives MC updates better. */
 final class Hud {
-    static final Map<String, String> ICON = Map.of("enemy", "⚔", "go", "➜", "retreat", "⟲", "defend", "⛨", "death", "☠", "help", "✚");
-    static final Map<String, Integer> KIND_COLOR = Map.of("enemy", 0xFF5555, "go", 0x55FF55, "retreat", 0xFFAA00, "defend", 0x55AAFF, "death", 0xAAAAAA, "help", 0xFF55FF);
+    static final Map<String, String> ICON = Map.of("enemy", "⚔", "go", "➜", "retreat", "⟲", "defend", "⛨", "death", "☠", "help", "✚", "here", "✦");
+    static final Map<String, Integer> KIND_COLOR = Map.of("enemy", 0xFF5555, "go", 0x55FF55, "retreat", 0xFFAA00, "defend", 0x55AAFF, "death", 0xAAAAAA, "help", 0xFF55FF, "here", 0x55FFFF);
     static final double HIDE_NEAR = 16; // teammate closer than this: no floating marker (outline shows them instead)
     static final Map<String, Vec3> smooth = new java.util.HashMap<>();
     static long lastFrame;
@@ -63,17 +63,19 @@ final class Hud {
             marker(g, mc, m, cp, Relay.rally.add(0, 1, 0), "⚑", "RALLY " + Math.round(Relay.rally.distanceTo(cp)) + "m", 0xFFFFD700, true);
 
         // marked enemies: small label over their head, only while we can actually see them (no edge arrows)
-        if (!Relay.marks.isEmpty()) for (var p : mc.level.players()) {
-            String by = Relay.marks.get(GangRelayClient.uuid(p));
-            if (by == null || !GangRelayClient.canSee(p)) continue;
+        if (!Relay.marks.isEmpty() || Relay.focus != null) for (var p : mc.level.players()) {
+            String id = GangRelayClient.uuid(p), by = Relay.marks.get(id);
+            boolean focus = id.equals(Relay.focus);
+            if ((by == null && !focus) || !GangRelayClient.canSee(p)) continue;
             Vec3 at = p.position().add(0, p.getBbHeight() + 0.8, 0);
-            marker(g, mc, m, cp, at, "⚔", p.getName().getString(), argb(Relay.color(by), 0xFF), false);
+            if (focus) marker(g, mc, m, cp, at, "◎", "FOCUS " + p.getName().getString(), argb(GangRelayClient.focusColor(), 0xFF), false);
+            else marker(g, mc, m, cp, at, "⚔", p.getName().getString(), argb(Relay.color(by), 0xFF), false);
         }
 
-        // pings fade over 10s
+        // pings fade over their lifetime (10s, shared coordinates 60s)
         for (var p : Relay.pings) {
             if (!dim.equals(p.dim())) continue;
-            int alpha = (int) (255 * Math.max(0.25, 1 - (now - p.at()) / 10_000.0));
+            int alpha = (int) (255 * Math.max(0.25, 1 - (now - p.at()) / (double) GangRelayClient.pingLife(p)));
             int col = argb(KIND_COLOR.getOrDefault(p.kind(), 0xFFFFFF), alpha);
             String label = Relay.nameOf(p.uuid()) + " · " + Math.round(p.pos().distanceTo(cp)) + "m";
             marker(g, mc, m, cp, p.pos(), ICON.getOrDefault(p.kind(), "!"), Relay.pingText() ? label : null, col, true);
@@ -90,6 +92,13 @@ final class Hud {
 
         // movable elements: drawn at their saved position/scale (see HudEditor)
         placed(g, "sidebar", 0, 0, (gg) -> sidebar(gg, mc, editing));
+        if (Relay.focus != null || editing) placed(g, "focus", 0.42f, 0.02f, (gg) -> {
+            String s = "◎ FOCUS: " + (Relay.focus == null ? "Enemy" : GangRelayClient.playerName(Relay.focus));
+            gg.fill(0, 0, mc.font.width(s) + 8, 13, 0x90000000);
+            gg.text(mc.font, s, 4, 3, argb(GangRelayClient.focusColor(), 0xFF), true);
+            return new int[]{mc.font.width(s) + 8, 13};
+        });
+        else bounds.remove("focus");
         if (!Relay.marks.isEmpty() || editing) placed(g, "targets", 0, 0.45f, (gg) -> targets(gg, mc, editing));
         else bounds.remove("targets");
         if (!feed.isEmpty() || editing) placed(g, "feed", 1, 0, (gg) -> feed(gg, mc, editing));
@@ -181,16 +190,16 @@ final class Hud {
         var me = mc.player;
         String myId = Objects.requireNonNullElse(Relay.you, GangRelayClient.uuid(me));
         y = row(g, mc, y, myId, Objects.equals(Relay.you, Relay.leader), me.getName().getString(), me.getHealth(), me.getMaxHealth(), me.getAbsorptionAmount(),
-                GangRelayClient.lastHurt > System.currentTimeMillis() - 8000, "");
+                GangRelayClient.lastHurt > System.currentTimeMillis() - 8000 || !GangRelayClient.foe().isEmpty(), GangRelayClient.foe(), "");
         for (var mem : Relay.members.values()) {
             String dist = mem.pos() == null ? "" : !GangRelayClient.worldId().equals(mem.dim()) ? "away" : Math.round(mem.pos().distanceTo(me.position())) + "m";
-            y = row(g, mc, y, mem.uuid(), mem.uuid().equals(Relay.leader), mem.name(), mem.hp(), mem.maxHp(), mem.abs(), mem.combat(), dist);
+            y = row(g, mc, y, mem.uuid(), mem.uuid().equals(Relay.leader), mem.name(), mem.hp(), mem.maxHp(), mem.abs(), mem.combat(), mem.foe(), dist);
         }
         if (editing && Relay.members.isEmpty()) { // preview rows so there's something to place
-            y = row(g, mc, y, "00000000000000000000000000000001", false, "Teammate", 14, 20, 4, true, "42m");
-            y = row(g, mc, y, "00000000000000000000000000000002", false, "Teammate", 5, 20, 0, false, "130m");
+            y = row(g, mc, y, "00000000000000000000000000000001", false, "Teammate", 14, 20, 4, true, "Enemy", "42m");
+            y = row(g, mc, y, "00000000000000000000000000000002", false, "Teammate", 5, 20, 0, false, "", "130m");
         }
-        return new int[]{114, y};
+        return new int[]{W + 2, y};
     }
 
     /** Marked enemies list. Returns {w, h}. In the editor with no marks: sample rows. */
@@ -289,18 +298,20 @@ final class Hud {
     static final Identifier HEART_GOLD = Identifier.withDefaultNamespace("hud/heart/absorbing_full");
     static final Identifier HEART_GOLD_HALF = Identifier.withDefaultNamespace("hud/heart/absorbing_half");
 
+    static final int W = 150; // sidebar width (room for "⚔ EnemyName 42m")
+
     /** Row: 16px head | name + distance, hearts underneath (10 per line, golden absorption after red, max 2 lines). */
     static int row(GuiGraphicsExtractor g, Minecraft mc, int y, String uuid, boolean leader, String name,
-                   float hp, float max, float abs, boolean combat, String dist) {
+                   float hp, float max, float abs, boolean combat, String foe, String dist) {
         int red = (int) Math.ceil(Math.max(max, 1) / 2), gold = (int) Math.ceil(abs / 2), slots = red + gold;
         boolean asText = slots > 20; // e.g. 100 max HP: hearts would be unreadable
         int lines = asText ? 1 : (slots + 9) / 10, h = 12 + lines * 7;
 
-        g.fill(2, y - 2, 112, y + h, 0x60000000);
+        g.fill(2, y - 2, W, y + h, 0x60000000);
         PlayerFaceExtractor.extractRenderState(g, skin(mc, uuid), 4, y, 16);
         g.text(mc.font, (leader ? "★" : "") + name, 23, y, argb(Relay.color(uuid), 0xFF), true);
-        String right = (combat ? "⚔ " : "") + dist;
-        g.text(mc.font, right, 110 - mc.font.width(right), y, combat ? 0xFFFF5555 : WHITE, true);
+        String right = (combat ? "⚔ " + (foe.isEmpty() ? "" : foe + " ") : "") + dist; // "fighting X": the enemy they last hit
+        g.text(mc.font, right, W - 2 - mc.font.width(right), y, combat ? 0xFFFF5555 : WHITE, true);
 
         if (asText) {
             String t = "❤ " + Math.round(hp) + "/" + Math.round(max) + (abs > 0 ? "  +" + Math.round(abs) : "");

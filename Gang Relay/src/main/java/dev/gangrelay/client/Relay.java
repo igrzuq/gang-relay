@@ -24,7 +24,7 @@ import java.util.function.Consumer;
 /** Connection to the crew relay + everything we know about the party. All state is touched on the MC thread. */
 public final class Relay {
     /** dim = world ID (see GangRelayClient.worldId), not the plain dimension name. */
-    public record Member(String uuid, String name, Vec3 pos, float hp, float maxHp, float abs, boolean combat, String dim, long seen) {}
+    public record Member(String uuid, String name, Vec3 pos, float hp, float maxHp, float abs, boolean combat, String foe, String dim, long seen) {}
     public record Ping(String uuid, String kind, Vec3 pos, String dim, long at) {}
 
     // --- config (config/gang_relay.properties) ---
@@ -63,6 +63,7 @@ public final class Relay {
     // --- party state ---
     static String partyId, you, leader;
     static Vec3 rally;
+    static String focus; // leader's priority target (uuid) or null
     // ready check: answers by uuid (true ready / false not), open until readyUntil, result shown until readyShowUntil
     static java.util.Map<String, Boolean> readyAnswers = java.util.Map.of();
     static long readyUntil, readyShowUntil;
@@ -223,6 +224,7 @@ public final class Relay {
         ws = null;
         partyId = you = leader = null;
         rally = null;
+        focus = null;
         readyUntil = readyShowUntil = 0;
         members.clear();
         marks.clear();
@@ -299,14 +301,15 @@ public final class Relay {
                 leader = m.get("leader").getAsString();
                 for (var e : m.getAsJsonArray("members")) {
                     var o = e.getAsJsonObject();
-                    members.put(o.get("uuid").getAsString(), new Member(o.get("uuid").getAsString(), o.get("name").getAsString(), null, 20, 20, 0, false, "", now));
+                    members.put(o.get("uuid").getAsString(), new Member(o.get("uuid").getAsString(), o.get("name").getAsString(), null, 20, 20, 0, false, "", "", now));
                 }
                 readMarks(m);
                 readRally(m);
+                readFocus(m);
                 info("Joined party (" + (members.size() + 1) + " online). /crew code for the invite code.");
             }
             case "join" -> {
-                members.put(uuid, new Member(uuid, m.get("name").getAsString(), null, 20, 20, 0, false, "", now));
+                members.put(uuid, new Member(uuid, m.get("name").getAsString(), null, 20, 20, 0, false, "", "", now));
                 info(m.get("name").getAsString() + " joined the party.");
             }
             case "leave" -> {
@@ -319,7 +322,7 @@ public final class Relay {
                 float hp = m.get("hp").getAsFloat();
                 if (hp > 0 && hp <= lowHp() && old.hp() > lowHp()) GangRelayClient.lowHp(old.name(), hp);
                 members.put(uuid, new Member(uuid, old.name(), new Vec3(m.get("x").getAsDouble(), m.get("y").getAsDouble(), m.get("z").getAsDouble()),
-                        hp, m.has("max") ? m.get("max").getAsFloat() : 20, m.has("abs") ? m.get("abs").getAsFloat() : 0, m.get("combat").getAsBoolean(), m.get("dim").getAsString(), now));
+                        hp, m.has("max") ? m.get("max").getAsFloat() : 20, m.has("abs") ? m.get("abs").getAsFloat() : 0, m.get("combat").getAsBoolean(), m.has("foe") ? m.get("foe").getAsString() : "", m.get("dim").getAsString(), now));
             }
             case "ping" -> {
                 var p = new Ping(uuid, m.get("kind").getAsString(), new Vec3(m.get("x").getAsDouble(), m.get("y").getAsDouble(), m.get("z").getAsDouble()),
@@ -327,9 +330,14 @@ public final class Relay {
                 pings.removeIf(old -> old.uuid().equals(p.uuid()) && old.kind().equals(p.kind())); // one of each kind per member
                 pings.add(p);
                 if (p.dim().equals(GangRelayClient.worldId())) GangRelayClient.pingSound(p); // silent if it's not in our world
+                if (p.kind().equals("here")) GangRelayClient.coordsShared(p);
             }
             case "chat" -> GangRelayClient.partyChat(uuid, m.get("name").getAsString(), m.get("text").getAsString());
             case "marks" -> readMarks(m);
+            case "focus" -> {
+                readFocus(m);
+                GangRelayClient.focusChanged();
+            }
             case "ready" -> {
                 boolean fresh = !readyOpen();
                 var answers = new java.util.HashMap<String, Boolean>();
@@ -359,6 +367,11 @@ public final class Relay {
         var o = r.getAsJsonObject();
         rally = new Vec3(o.get("x").getAsDouble(), o.get("y").getAsDouble(), o.get("z").getAsDouble());
         rallyDim = o.get("dim").getAsString();
+    }
+
+    private static void readFocus(JsonObject m) {
+        var f = m.has("focus") ? m.get("focus") : m.get("target");
+        focus = f == null || f.isJsonNull() ? null : f.getAsString();
     }
 
     private static void readMarks(JsonObject m) {

@@ -69,6 +69,8 @@ public class GangRelayClient implements ClientModInitializer {
     static final KeyMapping readyNoKey = key("ready_no", GLFW.GLFW_KEY_F7);
     static final KeyMapping settingsKey = key("settings", -1);
     static final KeyMapping targetsKey = key("targets", -1);
+    static final KeyMapping focusKey = key("focus", -1);
+    static final KeyMapping shareKey = key("share_coords", -1);
     static boolean openTargets;
     static boolean openSettings;
     static boolean openEditor; // opened next tick (commands run while the chat screen is still closing)
@@ -81,7 +83,11 @@ public class GangRelayClient implements ClientModInitializer {
     static float lastHp, lastAbs, lastMax;
     static boolean wasDead, sosSent;
     static long deathAt, lastHitAt;
-    static String killerName, lastHitId, lastHitName;
+    static String killerName, lastHitId, lastHitName, foeName = "", lastFoe = "";
+    static long foeAt;
+
+    /** Enemy we hit in the last 8s, shown as "fighting X" in teammates' sidebars. Our own hits only. */
+    static String foe() { return System.currentTimeMillis() - foeAt < 8000 ? foeName : ""; }
 
     static KeyMapping key(String name, int code) {
         return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.gang_relay." + name, code, CAT));
@@ -101,7 +107,8 @@ public class GangRelayClient implements ClientModInitializer {
             if (level.isClientSide() && entity instanceof Player target && !Relay.members.containsKey(uuid(target))) {
                 lastHitId = uuid(target);
                 lastHitName = target.getName().getString();
-                lastHitAt = System.currentTimeMillis();
+                lastHitAt = foeAt = System.currentTimeMillis();
+                foeName = lastHitName;
             }
             return InteractionResult.PASS;
         });
@@ -177,6 +184,10 @@ public class GangRelayClient implements ClientModInitializer {
                     .then(literal("edit").executes(c -> { openEditor = true; return 1; }))
                     .then(literal("settings").executes(c -> { openSettings = true; return 1; }))
                     .then(literal("targets").executes(c -> { openTargets = true; return 1; }))
+                    .then(literal("focus")
+                            .executes(c -> { focusPressed(); return 1; })
+                            .then(literal("clear").executes(c -> { setFocus(null); return 1; })))
+                    .then(literal("here").executes(c -> { shareCoords(); return 1; }))
                     .then(literal("ready")
                             .executes(c -> { startReadyCheck(); return 1; })
                             .then(literal("yes").executes(c -> { answerReady(true); return 1; }))
@@ -216,7 +227,7 @@ public class GangRelayClient implements ClientModInitializer {
     }
 
     static int help(CommandContext<FabricClientCommandSource> c) {
-        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | settings | targets | ready [yes|no] | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
+        say(Component.literal("/crew key <key> <address> | create | join <code> | invite <name> | accept | leave | code | edit | settings | targets | focus [clear] | here | ready [yes|no] | rally [here|clear] | lowhp <hearts> | hud on|off | pingtext on|off | kick <name> | leader <name> | sounds on|off | size <0.2-2> | panel\n/cc <message> = party chat")
                 .withStyle(ChatFormatting.GRAY));
         return 1;
     }
@@ -371,8 +382,70 @@ public class GangRelayClient implements ClientModInitializer {
         String id = uuid(e);
         var mem = Relay.members.get(id);
         if (mem != null) return canSee(e) ? hpColor(mem.hp()) : -1;
+        if (id.equals(Relay.focus)) return canSee(e) ? focusColor() : -1;
         String by = Relay.marks.get(id);
         return by != null && canSee(e) ? Relay.color(by) : -1;
+    }
+
+    /** Focus outline pulses red/white so it stands out from normal marks. */
+    static int focusColor() { return (System.currentTimeMillis() / 250) % 2 == 0 ? 0xFF2020 : 0xFFFFFF; }
+
+    // --- focus target (leader only, one at a time) ---
+    static boolean isLeader() { return Relay.you != null && java.util.Objects.equals(Relay.you, Relay.leader); }
+
+    static void setFocus(String target) {
+        if (!Relay.connected()) { overlay("Not in a party", ChatFormatting.GRAY); return; }
+        if (!isLeader()) { overlay("Only the leader can set the focus target", ChatFormatting.GRAY); return; }
+        var m = Relay.msg("focus");
+        if (target != null) m.addProperty("target", target);
+        Relay.send(m);
+    }
+
+    /** Focus the visible enemy under the crosshair; same target again (or nobody) clears it. */
+    static void focusPressed() {
+        var t = Relay.connected() ? lookedAtPlayer() : null;
+        String id = t == null ? null : uuid(t);
+        setFocus(id == null || id.equals(Relay.focus) ? null : id);
+    }
+
+    static void focusChanged() {
+        if (Relay.focus == null) { overlay("Focus cleared", ChatFormatting.GRAY); return; }
+        overlay("◎ FOCUS: " + playerName(Relay.focus), ChatFormatting.RED);
+        sound(SoundEvents.NOTE_BLOCK_BELL, 0.8f);
+    }
+
+    /** Revenge mark: our killer (named in the server death message) gets marked in our colour. */
+    static void revengeMark(String killer) {
+        if (killer == null || !SettingsScreen.flag("revenge_mark", true)) return;
+        var conn = Minecraft.getInstance().getConnection();
+        var info = conn == null ? null : conn.getPlayerInfo(killer);
+        if (info == null) return; // not on this server's tab list (e.g. a mob or a nickname)
+        String id = info.getProfile().id().toString().replace("-", "");
+        if (Relay.members.containsKey(id) || id.equals(Relay.you)) return;
+        var m = Relay.msg("mark");
+        m.addProperty("target", id);
+        m.addProperty("on", true);
+        Relay.send(m);
+    }
+
+    // --- share coordinates: a 60s waypoint for the crew + a chat line with the numbers ---
+    static long pingLife(Relay.Ping p) { return p.kind().equals("here") ? 60_000 : 10_000; }
+
+    static void shareCoords() {
+        if (!Relay.connected()) { say(Component.literal("You're not in a party.")); return; }
+        sendPing("here", Minecraft.getInstance().player.position());
+    }
+
+    static void coordsShared(Relay.Ping p) {
+        String xyz = Math.round(p.pos().x) + " " + Math.round(p.pos().y) + " " + Math.round(p.pos().z);
+        boolean here = p.dim().equals(worldId());
+        say(Component.literal("[Crew] ").withStyle(ChatFormatting.DARK_AQUA)
+                .append(Component.literal(Relay.nameOf(p.uuid())).withColor(Relay.color(p.uuid())))
+                .append(Component.literal(" ✦ ").withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(xyz).withStyle(s -> s.withColor(ChatFormatting.YELLOW)
+                        .withClickEvent(new ClickEvent.CopyToClipboard(xyz))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to copy")))))
+                .append(Component.literal(here ? "" : " (other world)").withStyle(ChatFormatting.GRAY)));
     }
 
     static int hpColor(float hp) {
@@ -509,7 +582,7 @@ public class GangRelayClient implements ClientModInitializer {
         Relay.lobbyTick();
         var p = mc.player;
         long now = System.currentTimeMillis();
-        Relay.pings.removeIf(pg -> now - pg.at() > 10_000);
+        Relay.pings.removeIf(pg -> now - pg.at() > pingLife(pg));
 
         while (chatToggleKey.consumeClick()) {
             partyChatMode = !partyChatMode;
@@ -536,6 +609,8 @@ public class GangRelayClient implements ClientModInitializer {
         while (editKey.consumeClick()) openEditor = true;
         while (settingsKey.consumeClick()) openSettings = true;
         while (targetsKey.consumeClick()) openTargets = true;
+        while (focusKey.consumeClick()) focusPressed();
+        while (shareKey.consumeClick()) shareCoords();
         if (openTargets && mc.screen == null) { openTargets = false; mc.setScreen(new TargetsScreen()); }
         if (openSettings && mc.screen == null) { openSettings = false; mc.setScreen(new SettingsScreen()); }
         while (readyYesKey.consumeClick()) if (Relay.readyOpen()) answerReady(true);
@@ -546,7 +621,7 @@ public class GangRelayClient implements ClientModInitializer {
         boolean dead = p.isDeadOrDying();
         if (dead && !wasDead) { sendPing("death", p.position()); deathAt = now; killerName = null; }
         wasDead = dead;
-        if (deathAt != 0 && now - deathAt > 1500) { sendFeed("death", killerName); deathAt = 0; }
+        if (deathAt != 0 && now - deathAt > 1500) { sendFeed("death", killerName); revengeMark(killerName); deathAt = 0; }
 
         // enemy we hit recently just died -> kill feed. ponytail: credits the last hitter we saw, not the server's kill credit.
         if (lastHitId != null) {
@@ -568,7 +643,7 @@ public class GangRelayClient implements ClientModInitializer {
         // position: max 3/s, only when moved/hp changed, heartbeat every 5s (free-tier budget: ~30k req/day for 10 players x 14h)
         if (Relay.connected() && now - lastPosSent >= 333) {
             boolean changed = p.position().distanceToSqr(lastPos) > 0.25 || p.getHealth() != lastHp
-                    || p.getAbsorptionAmount() != lastAbs || p.getMaxHealth() != lastMax;
+                    || p.getAbsorptionAmount() != lastAbs || p.getMaxHealth() != lastMax || !foe().equals(lastFoe);
             if (changed || now - lastPosSent >= 5000) {
                 var m = Relay.msg("pos");
                 m.addProperty("x", p.getX());
@@ -577,7 +652,8 @@ public class GangRelayClient implements ClientModInitializer {
                 m.addProperty("hp", p.getHealth());
                 m.addProperty("max", p.getMaxHealth());
                 m.addProperty("abs", p.getAbsorptionAmount());
-                m.addProperty("combat", now - lastHurt < 8000);
+                m.addProperty("combat", now - lastHurt < 8000 || !foe().isEmpty());
+                m.addProperty("foe", foe());
                 m.addProperty("dim", worldId());
                 Relay.send(m);
                 lastPosSent = now;
@@ -585,6 +661,7 @@ public class GangRelayClient implements ClientModInitializer {
                 lastHp = p.getHealth();
                 lastAbs = p.getAbsorptionAmount();
                 lastMax = p.getMaxHealth();
+                lastFoe = foe();
             }
         }
     }

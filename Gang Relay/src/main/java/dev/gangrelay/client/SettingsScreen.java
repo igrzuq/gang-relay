@@ -16,10 +16,11 @@ final class SettingsScreen extends Screen {
 
     @Override
     protected void init() {
-        int x = width / 2 - 100, y = Math.max(28, height / 2 - 108);
+        int x = width / 2 - 100, y = Math.max(28, height / 2 - 120);
         toggle(x, y, () -> "Sounds: " + onOff(Relay.sounds()), () -> flip("sounds", true));
         toggle(x, y += 24, () -> "Ping text: " + onOff(Relay.pingText()), () -> flip("ping_text", true));
         toggle(x, y += 24, () -> "Gang HUD: " + (Relay.hudHidden() ? "hidden" : "shown"), () -> flip("hud_hidden", false));
+        toggle(x, y += 24, () -> "Revenge mark my killer: " + onOff(flag("revenge_mark", true)), () -> flip("revenge_mark", true));
         toggle(x, y += 24, () -> "Auto-update: " + onOff(flag("auto_update", true)), () -> flip("auto_update", true));
         stepper(x, y += 24, () -> "Low-HP alert: " + Math.round(Relay.lowHp() / 2) + " ❤",
                 d -> Relay.cfg.setProperty("lowhp_hearts", String.valueOf(Math.clamp(Math.round(Relay.lowHp() / 2) + d, 1, 10))));
@@ -51,7 +52,7 @@ final class SettingsScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
         super.extractRenderState(g, mx, my, delta);
-        g.centeredText(font, title, width / 2, Math.max(28, height / 2 - 108) - 16, 0xFFFFFFFF);
+        g.centeredText(font, title, width / 2, Math.max(28, height / 2 - 120) - 16, 0xFFFFFFFF);
     }
 
     @Override

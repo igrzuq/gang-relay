@@ -13,5 +13,7 @@
   "key.gang_relay.settings": "Gang Relay settings",
   "key.gang_relay.targets": "Marked players panel",
   "key.gang_relay.ready_yes": "Ready check: ready",
-  "key.gang_relay.ready_no": "Ready check: not ready"
+  "key.gang_relay.ready_no": "Ready check: not ready",
+  "key.gang_relay.focus": "Focus target (leader)",
+  "key.gang_relay.share_coords": "Share my coordinates"
 }

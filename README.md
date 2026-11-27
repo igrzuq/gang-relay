@@ -25,6 +25,8 @@ what is sent and how to verify a release.
 | `/crew lowhp <hearts>` | Low-HP alert / help-ping threshold (default 3) |
 | `/crew settings` | All options in one screen |
 | `/crew targets` | Marked players panel: unmark targets even when you can't see them (yours, or anyone's if you're leader) |
+| `/crew focus`, `/crew focus clear` | Leader: make the enemy you're looking at the crew's focus target (pulsing outline, only while in sight) |
+| `/crew here` | Share your coordinates: a 60s waypoint for the crew plus a chat line you can click to copy |
 | `/crew ready`, `/crew ready yes\|no` | Leader starts a 30s ready check; everyone answers |
 | `/crew edit` | Move / resize the HUD boxes (party, targets, kill feed, party-chat label), marker size, ping text |
 | `/crew size <0.2-2>`, `/crew pingtext on\|off`, `/crew hud on\|off`, `/crew sounds on\|off` | Display |
@@ -40,7 +42,12 @@ what is sent and how to verify a release.
 | Y | Toggle all chat to party |
 | H | Show / hide the gang HUD |
 | F6 / F7 | Answer a ready check: ready / not ready |
-| unbound | Separate ping keys, set rally point |
+| unbound | Separate ping keys, set rally point, focus target (leader), share my coordinates |
+
+## Automatic
+
+- **Revenge mark:** when you die, the player the death message names as your killer gets marked in your colour. Turn it off in `/crew settings`.
+- **Fighting X:** while you're hitting an enemy, your crew sees their name next to yours in the party sidebar.
 
 ## Building
 

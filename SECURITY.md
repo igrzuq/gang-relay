@@ -7,7 +7,7 @@ built by GitHub from the code in this repo. You can check all of that yourself b
 
 | To | What | Why |
 |---|---|---|
-| Your crew's relay server (the address in the setup line your admin gives you; it isn't in this code) | Your Minecraft **name and UUID** (public info), your personal **gang key**, the **mod version** (so the admin can see who needs to update), and while in a party: your **position, health, max health, absorption, combat yes/no, world ID**, plus pings, marks, party chat and kill-feed lines you trigger | So your crew sees you on their HUD |
+| Your crew's relay server (the address in the setup line your admin gives you; it isn't in this code) | Your Minecraft **name and UUID** (public info), your personal **gang key**, the **mod version** (so the admin can see who needs to update), and while in a party: your **position, health, max health, absorption, combat yes/no, the name of the enemy you last hit (for 8s), world ID**, plus pings, shared coordinates, marks (including the revenge mark on your killer), the leader's focus target, party chat and kill-feed lines you trigger | So your crew sees you on their HUD |
 | `api.github.com` / `github.com` | Nothing about you; it only downloads the latest release of this repo | Auto-update |
 
 The **world ID** is a short hash of server address + dimension + the world's hashed seed (which the server already
@@ -51,13 +51,13 @@ The build is reproducible, so you can rebuild it and get the exact same file:
 ```sh
 git clone https://github.com/igrzuq/gang-relay.git
 cd "gang-relay/Gang Relay"
-git checkout v1.4.0          # the release you want to check
+git checkout v1.5.0          # the release you want to check
 ./gradlew build              # needs JDK 25
-sha256sum build/libs/gang_relay-1.4.0.jar
+sha256sum build/libs/gang_relay-1.5.0.jar
 ```
 
 Compare that SHA-256 with the `.sha256` file on the release (and with the jar in your `mods` folder:
-`certutil -hashfile gang_relay-1.4.0.jar SHA256` on Windows). Same hash = same code you just read.
+`certutil -hashfile gang_relay-1.5.0.jar SHA256` on Windows). Same hash = same code you just read.
 
 ## Found a problem?
 
